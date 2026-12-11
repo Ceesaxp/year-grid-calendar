@@ -52,6 +52,15 @@ def test_cli_defaults_reach_the_renderer(monkeypatch, tmp_path):
     run_cli(monkeypatch, "-o", str(tmp_path / "x.pdf"))
     assert seen == [RenderOptions(fonts=setup_style("clear"))]
     assert seen[0].notes == "lines" and seen[0].week_numbers is False
+    assert seen[0].credit is None
+
+
+def test_cli_credit_flag_reaches_the_renderer(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(cli, "create_calendar_pdf",
+                        lambda output, year, title, events, options: seen.append(options))
+    run_cli(monkeypatch, "--credit", "© 2026 example.org", "-o", str(tmp_path / "x.pdf"))
+    assert seen[0].credit == "© 2026 example.org"
 
 
 def test_cli_rejects_unknown_style_and_paper(monkeypatch):

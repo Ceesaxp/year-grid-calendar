@@ -494,3 +494,31 @@ def test_zoom_button_keeps_one_label_and_shows_its_state_by_style(page):
     preview = (STATIC / "preview.js").read_text(encoding="utf-8")
     assert "Fit to width" not in preview
     assert css_rules(r'#zoom\[aria-pressed="true"\]')
+
+
+def test_events_hint_says_an_uploaded_file_replaces_the_examples(page):
+    form = form_of(page)
+    hint = re.search(r'<textarea id="events_text".*?</textarea>\s*<p class="hint">(.*?)</p>',
+                     form, re.S)[1]
+    assert "An uploaded file replaces the example events." in hint
+
+
+def test_sheet_carries_the_site_credit_escaped(client, monkeypatch):
+    monkeypatch.setattr(web_app, "BASE_URL", "https://exa<mple>.org/x")
+    monkeypatch.setattr(web_app, "today_utc", lambda: date(2031, 3, 4))
+    sheet = re.search(r'<div class="sheet" id="sheet"[^>]*>', client.get("/").text)[0]
+    assert 'data-credit="© 2031 exa&lt;mple&gt;.org"' in sheet
+
+
+def test_sheet_credit_is_empty_without_a_hostname(client, monkeypatch):
+    monkeypatch.setattr(web_app, "BASE_URL", "")
+    sheet = re.search(r'<div class="sheet" id="sheet"[^>]*>', client.get("/").text)[0]
+    assert 'data-credit=""' in sheet
+
+
+def test_preview_shows_the_credit_small_and_right_aligned_under_the_grid():
+    source = (STATIC / "preview.js").read_text(encoding="utf-8")
+    assert re.search(r'make\("div", "sheet-credit", sheet\.dataset\.credit\)', source)
+    rule = re.search(r"\.sheet-credit \{(.*?)\}", site_css(), re.S)[1]
+    assert "position: absolute" in rule and "right: 0" in rule
+    assert "font-size: 0.294cqw" in rule  # 7 pt at A1, as the PDF

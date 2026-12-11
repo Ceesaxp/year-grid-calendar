@@ -1,6 +1,9 @@
 """Tests for the printed sheet's layout: grid, markers, notes, paper, wrapping."""
 
+import base64
 import io
+import re
+import zlib
 
 import pytest
 from reportlab.pdfgen import canvas as rl_canvas
@@ -611,3 +614,78 @@ def test_title_size_scales_down_to_fit_inside_the_grid_lines():
     assert title_width <= inside + 1e-9
     assert calendar_core.title_size("2027", "Helvetica-Bold") == pytest.approx(
         calendar_core.TITLE_CAP_HEIGHT / calendar_core.cap_height("Helvetica-Bold"))
+
+
+# --- credit line -------------------------------------------------------------
+
+CREDIT = "© 2026 year-grid.ceesaxp.org"
+
+
+def page_content(pdf: bytes) -> bytes:
+    """The PDF's decoded content streams (ReportLab: ASCII85 over Flate)."""
+    out = b""
+    for m in re.finditer(rb"/Filter \[ /ASCII85Decode /FlateDecode \].*?stream\r?\n(.*?)endstream",
+                         pdf, re.S):
+        raw = m[1].strip()
+        out += zlib.decompress(base64.a85decode(raw.removesuffix(b"~>")))
+    return out
+
+
+@pytest.fixture
+def right_strings(monkeypatch):
+    """Every drawRightString as (text, x, y, font, size, fill colour)."""
+    calls = []
+    real = rl_canvas.Canvas.drawRightString
+
+    def spy(self, x, y, text, *args, **kwargs):
+        calls.append((text, x, y, self._fontname, self._fontsize, self._fillColorObj))
+        return real(self, x, y, text, *args, **kwargs)
+
+    monkeypatch.setattr(rl_canvas.Canvas, "drawRightString", spy)
+    return calls
+
+
+def credits(calls, prefix="©"):
+    return [c for c in calls if c[0].startswith(prefix)]
+
+
+def test_credit_text_is_in_the_pdf_content_stream():
+    assert b"year-grid.ceesaxp.org" in page_content(render(credit=CREDIT))
+
+
+def test_no_credit_is_drawn_by_default(right_strings):
+    pdf = render()
+    assert credits(right_strings) == []
+    assert b"year-grid" not in page_content(pdf)
+
+
+def test_credit_sits_right_aligned_under_the_grid_inside_the_page(right_strings):
+    render(credit=CREDIT)
+    [(text, x, y, font, size, color)] = credits(right_strings)
+    assert text == CREDIT
+    grid_right = calendar_core.GRID_X + calendar_core.BORDER + \
+        calendar_core.COLS * calendar_core.CELL_WIDTH
+    frame_bottom = calendar_core.GRID_Y + calendar_core.BORDER - calendar_core.FRAME / 2
+    assert x == pytest.approx(grid_right)
+    assert y + size < frame_bottom          # whole line clears the frame
+    assert y - 0.25 * size > 0              # descenders stay on the page
+    assert font == "Helvetica" and size == 7
+    assert color == calendar_core.GRAY_50
+
+
+def test_credit_uses_the_styles_regular_face(right_strings):
+    fonts = calendar_core.FontSet("Times-Roman", "Times-Bold", "Times-Bold")
+    render(credit=CREDIT, fonts=fonts)
+    assert credits(right_strings)[0][3] == "Times-Roman"
+
+
+def test_credit_is_cut_to_100_characters(right_strings):
+    render(credit="x" * 150)
+    assert credits(right_strings, "x")[0][0] == "x" * 100
+
+
+def test_credit_scales_with_the_paper_and_stays_on_the_a3_page(drawn, right_strings):
+    render(credit=CREDIT, paper="A3")
+    assert drawn["scale"] == [(0.5, 0.5)]   # drawn in A1 units inside the scaled page
+    [(_, x, y, *_rest)] = credits(right_strings)
+    assert 0 < y and x <= calendar_core.PAGE_WIDTH

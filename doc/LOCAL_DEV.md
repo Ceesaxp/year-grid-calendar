@@ -135,6 +135,8 @@ Both `main.py` (CLI) and `web/app.py` (web) import from `src/calendar_core.py`.
 ./main.py -y 2026 -e events.txt
 ```
 
+Add `--credit "© 2026 example.org"` for a small credit line under the grid (none by default).
+
 ### Run Web Service
 ```bash
 uvicorn web.app:app --reload

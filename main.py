@@ -67,6 +67,13 @@ def parse_args():
         help="Show ISO week numbers on Mondays",
     )
     parser.add_argument(
+        "--credit",
+        type=str,
+        default=None,
+        metavar="TEXT",
+        help="Small credit line under the grid's bottom-right corner (default: none)",
+    )
+    parser.add_argument(
         "-r",
         "--font",
         type=str,
@@ -125,6 +132,7 @@ def main():
         paper=args.paper,
         notes=args.notes,
         week_numbers=args.week_numbers,
+        credit=args.credit,
     )
 
     # Parse events file if provided
