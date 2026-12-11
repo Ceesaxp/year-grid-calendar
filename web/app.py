@@ -711,12 +711,27 @@ def generate_faq_details(faq: tuple[tuple[str, str], ...]) -> str:
     )
 
 
+def web_font_families(css: str) -> dict[str, str]:
+    """{font file stem: CSS family} of the per-file "ygc-<stem>" @font-face
+    rules in site.css: the fonts the live preview can draw. Read from the
+    served CSS, as the runtime image has the WOFF2 files but no SHA256SUMS."""
+    return {family.removeprefix("ygc-"): family
+            for family in re.findall(r'@font-face\s*{[^}]*font-family:\s*"(ygc-[^"]+)"', css)}
+
+
+WEB_FONT_FAMILIES = web_font_families(
+    (STATIC_DIR / "site.css").read_text(encoding="utf-8") if (STATIC_DIR / "site.css").exists() else "")
+
+
 def font_select_options(fonts, selected=None):
-    """HTML options for a custom font select: "Style default", then each font."""
+    """HTML options for a custom font select: "Style default", then each font.
+    A font the preview can draw carries its CSS family in data-family."""
     options = [STYLE_DEFAULT_OPTION]
     for font in fonts:
         sel = " selected" if font == selected else ""
-        options.append(f'<option value="{html.escape(font)}"{sel}>{html.escape(font)}</option>')
+        family = WEB_FONT_FAMILIES.get(font)
+        data = f' data-family="{html.escape(family)}"' if family else ""
+        options.append(f'<option value="{html.escape(font)}"{data}{sel}>{html.escape(font)}</option>')
     return "\n".join(options)
 
 

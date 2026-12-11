@@ -588,3 +588,29 @@ def test_no_other_sheet_rule_sets_a_font_family_or_weight():
             continue
         if re.search(r"\.sheet|\.cell|\.grid", selectors):
             assert not re.search(r"font-family|font-weight", body), selectors
+
+
+def test_web_font_families_are_the_ygc_faces_of_site_css():
+    assert web_app.WEB_FONT_FAMILIES == {f.removeprefix("ygc-"): f for f in ygc_faces()}
+
+
+def test_font_options_carry_the_family_of_a_bundled_woff2_only(monkeypatch):
+    monkeypatch.setattr(web_app, "ALL_FONTS",
+                        ["PT_Sans-Web-Regular", "PT_Sans-Web-Bold", "Dropped-In", "Dropped-Bold"])
+    regular = web_app.generate_font_options()
+    bold = web_app.generate_bold_font_options()
+    assert ('<option value="PT_Sans-Web-Regular" data-family="ygc-PT_Sans-Web-Regular">'
+            'PT_Sans-Web-Regular</option>') in regular
+    assert ('<option value="PT_Sans-Web-Bold" data-family="ygc-PT_Sans-Web-Bold">'
+            'PT_Sans-Web-Bold</option>') in bold
+    assert '<option value="Dropped-In">Dropped-In</option>' in regular
+    assert '<option value="Dropped-Bold">Dropped-Bold</option>' in bold
+    assert regular.splitlines()[0] == web_app.STYLE_DEFAULT_OPTION
+    assert "data-family" not in web_app.STYLE_DEFAULT_OPTION
+
+
+def test_font_options_escape_name_and_family(monkeypatch):
+    monkeypatch.setattr(web_app, "ALL_FONTS", ['A"&x'])
+    monkeypatch.setattr(web_app, "WEB_FONT_FAMILIES", {'A"&x': 'ygc-A"&x'})
+    options = web_app.generate_font_options()
+    assert '<option value="A&quot;&amp;x" data-family="ygc-A&quot;&amp;x">' in options
