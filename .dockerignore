@@ -60,3 +60,6 @@ Caddyfile
 # Test files and scripts
 test*.*
 *_test*
+
+# Local WOFF2 builds; the image builds its own in the webfonts stage
+web/static/fonts/

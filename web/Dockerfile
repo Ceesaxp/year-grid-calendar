@@ -28,7 +28,26 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-# Stage 3: Runtime (no uv, no build tools)
+# Stage 3: WOFF2 web fonts subset from the verified TTFs. fonttools lives
+# only in this stage's venv; the runtime gets the .woff2 files alone.
+FROM python:3.12-slim AS webfonts
+
+COPY --from=ghcr.io/astral-sh/uv:0.13.14 /uv /bin/uv
+
+ENV UV_PYTHON_DOWNLOADS=never \
+    UV_PYTHON=/usr/local/bin/python3.12 \
+    UV_PROJECT_ENVIRONMENT=/build/.venv \
+    UV_LINK_MODE=copy
+
+WORKDIR /build
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --only-group webfonts --no-install-project
+COPY fonts/SHA256SUMS /build/fonts/SHA256SUMS
+COPY web/build_webfonts.py /build/web/build_webfonts.py
+COPY --from=fonts /app/fonts/*.ttf /build/fonts/
+RUN /build/.venv/bin/python web/build_webfonts.py fonts /build/webfonts
+
+# Stage 4: Runtime (no uv, no build tools)
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -38,6 +57,7 @@ COPY --from=deps /app/.venv /app/.venv
 COPY src/ /app/src/
 COPY web/ /app/web/
 COPY --from=fonts /app/fonts/*.ttf /app/fonts/
+COPY --from=webfonts /build/webfonts/*.woff2 /app/web/static/fonts/
 
 # Non-root user; /app stays root-owned so the app cannot modify its own code
 RUN useradd --create-home --uid 1000 appuser

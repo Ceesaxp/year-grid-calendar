@@ -164,6 +164,23 @@ pip install black
 black src/ web/ main.py
 ```
 
+### Build the Web Fonts
+
+The page serves WOFF2 subsets of the 13 bundled TTFs from
+`/static/fonts/`. The Docker images build them; locally, run:
+
+```bash
+./fonts/download_fonts.sh                       # once, if fonts/*.ttf are missing
+uv run --group webfonts python web/build_webfonts.py fonts web/static/fonts
+```
+
+`web/build_webfonts.py SRC_DIR OUT_DIR` needs the `webfonts` dependency
+group (fontTools with WOFF2 support; `uv sync` installs it with `dev`). It
+exits non-zero if a TTF listed in `fonts/SHA256SUMS` is missing from
+`SRC_DIR`. It only writes `OUT_DIR/*.woff2` and deletes nothing.
+`web/static/fonts/` is gitignored. Its tests run only when the TTFs are in
+`fonts/` or in `$YGC_FONTS_DIR`.
+
 ## Troubleshooting
 
 ### Import Errors
