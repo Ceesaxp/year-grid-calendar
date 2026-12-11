@@ -29,7 +29,14 @@ def test_unicode_ranges_cover_latin_cyrillic_and_punctuation():
     codepoints = build_webfonts.subset_unicodes()
     for char in "AzÿŒœıˆ˚˜–—‘’“”…€№™−АЯаяЁёЄєІіЇїЎўҐґ":
         assert ord(char) in codepoints, char
-    assert 0x0100 not in codepoints  # Ā: outside the subset
+    assert 0x0180 not in codepoints  # ƀ (Latin Extended-B): outside the subset
+
+
+def test_unicode_ranges_cover_latin_extended_a_and_romanian_comma_below():
+    codepoints = build_webfonts.subset_unicodes()
+    assert set(range(0x0100, 0x0180)) <= codepoints  # Latin Extended-A
+    for char in "ąćęłńśźżčřšžőűăĞğŒœȘșȚț":
+        assert ord(char) in codepoints, char
 
 
 @pytest.fixture(scope="module")
@@ -54,6 +61,8 @@ def test_each_woff2_loads_and_has_cyrillic_zhe_and_euro(built):
         cmap = font.getBestCmap()
         assert 0x0416 in cmap, f.name  # Ж
         assert 0x20AC in cmap, f.name  # €
+        if f.stem != "Prata-Regular":  # Prata lacks most of Latin Extended-A
+            assert {0x0105, 0x0107, 0x0219} <= set(cmap), f.name  # ą ć ș
 
 
 def features(font, table):
