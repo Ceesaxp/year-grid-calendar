@@ -5,6 +5,7 @@ import logging
 import math
 import re
 import threading
+import weakref
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -149,6 +150,66 @@ class FontSet:
 
 
 DEFAULT_FONTS = FontSet("Helvetica", "Helvetica-Bold", "Helvetica-Bold")
+
+
+# Characters a face must have to set ordinary European text: Basic Latin,
+# Latin-1, Latin Extended-A and basic Cyrillic.
+REQUIRED_CHARS = "".join(
+    chr(code)
+    for start, stop in ((0x20, 0x7F), (0xA0, 0x100), (0x100, 0x180), (0x400, 0x460))
+    for code in range(start, stop)
+)
+
+# The standard PDF fonts are drawn in WinAnsi encoding (about cp1252).
+_WINANSI = frozenset(bytes(range(256)).decode("cp1252", errors="ignore"))
+
+# Registered font object -> the characters it has glyphs for. Keyed on the
+# object, not its name, so a name later bound to another font is not stale.
+_COVERAGE: "weakref.WeakKeyDictionary[Any, frozenset[str]]" = weakref.WeakKeyDictionary()
+_COVERAGE_LOCK = threading.Lock()
+
+
+def _coverage(font_name: str) -> frozenset[str]:
+    """Characters the registered font has glyphs for (empty if not registered)."""
+    try:
+        font = pdfmetrics.getFont(font_name)
+    except KeyError:
+        return frozenset()
+    with _COVERAGE_LOCK:
+        covered = _COVERAGE.get(font)
+        if covered is None:
+            char_to_glyph = getattr(font.face, "charToGlyph", None)
+            covered = _WINANSI if char_to_glyph is None else frozenset(map(chr, char_to_glyph))
+            _COVERAGE[font] = covered
+        return covered
+
+
+def font_covers(font_name: str, chars: str) -> bool:
+    """True if the registered font has a glyph for every non-whitespace character
+    of chars. TTFs are checked against their glyph map; the standard PDF fonts
+    cover WinAnsi (cp1252)."""
+    covered = _coverage(font_name)
+    return all(ch.isspace() or ch in covered for ch in chars)
+
+
+def pick_face(text: str, preferred: str, *fallbacks: str) -> str:
+    """The first of preferred, *fallbacks that covers text; if none does, the one
+    covering the most distinct characters, preferred winning ties.
+
+    Only distinct characters are checked, so the cost is bounded by the
+    alphabet of text, not its length (callers cap text at parse time).
+    """
+    if not fallbacks:
+        return preferred
+    chars = {ch for ch in text if not ch.isspace()}
+    best, best_count = preferred, -1
+    for face in (preferred, *fallbacks):
+        count = sum(font_covers(face, ch) for ch in chars)
+        if count == len(chars):
+            return face
+        if count > best_count:
+            best, best_count = face, count
+    return best
 
 
 NOTES_MODES = ("lines", "dots", "none")

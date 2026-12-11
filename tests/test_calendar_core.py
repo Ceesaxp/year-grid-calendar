@@ -659,3 +659,64 @@ def test_cyrillic_word_wider_than_a_line_is_hyphenated(ttf_fonts):
     assert lines[0][:-1] + lines[1].split(" ")[0] == word
     assert all(stringWidth(line, regular, calendar_core.EVENT_SIZE) <= max_width
                for line in lines)
+
+
+# --- glyph coverage and font fallback --------------------------------------------
+
+
+def test_required_chars_span_basic_latin_latin1_latin_extended_a_and_cyrillic():
+    required = {ord(ch) for ch in calendar_core.REQUIRED_CHARS}
+    expected = {*range(0x20, 0x7F), *range(0xA0, 0x100), *range(0x100, 0x180),
+                *range(0x400, 0x460)}
+    assert required == expected
+
+
+def test_standard_fonts_cover_winansi_only():
+    assert calendar_core.font_covers("Helvetica", "café é") is True
+    assert calendar_core.font_covers("Helvetica", "ć") is False
+    assert calendar_core.font_covers("Helvetica-Bold", "Καλημέρα") is False
+
+
+def test_font_covers_ignores_whitespace():
+    assert calendar_core.font_covers("Helvetica", " \t\n　") is True
+
+
+def test_font_covers_reads_the_ttf_glyph_map(ttf_fonts):
+    prata = register_font("Prata-Regular", "")
+    pt_sans = register_font("PT_Sans-Web-Regular", "")
+    assert calendar_core.font_covers(prata, "ć") is False
+    assert calendar_core.font_covers(pt_sans, "ć") is True
+    assert calendar_core.font_covers(prata, "Семья 2027") is True
+
+
+@pytest.fixture
+def stub_coverage(monkeypatch):
+    """font_covers backed by a face -> covered characters table."""
+    table: dict[str, str] = {}
+    monkeypatch.setattr(calendar_core, "font_covers",
+                        lambda face, chars: all(ch.isspace() or ch in table[face]
+                                                for ch in chars))
+    return table
+
+
+def test_pick_face_returns_the_first_covering_face(stub_coverage):
+    stub_coverage.update(A="ab", B="abc", C="abc")
+    assert calendar_core.pick_face("ab", "A", "B", "C") == "A"
+    assert calendar_core.pick_face("a c", "A", "B", "C") == "B"
+
+
+def test_pick_face_without_coverage_picks_the_best_partial_match(stub_coverage):
+    stub_coverage.update(A="a", B="abc", C="ab")
+    assert calendar_core.pick_face("abcd", "A", "B", "C") == "B"
+
+
+def test_pick_face_ties_go_to_the_preferred_face(stub_coverage):
+    stub_coverage.update(A="ab", B="bc", C="")
+    assert calendar_core.pick_face("abcd", "A", "B", "C") == "A"
+
+
+def test_pick_face_without_fallbacks_checks_nothing(monkeypatch):
+    def boom(face, chars):
+        raise AssertionError("coverage looked up")
+    monkeypatch.setattr(calendar_core, "font_covers", boom)
+    assert calendar_core.pick_face("ć", "F") == "F"
