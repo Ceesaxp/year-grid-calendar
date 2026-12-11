@@ -522,3 +522,69 @@ def test_preview_shows_the_credit_small_and_right_aligned_under_the_grid():
     rule = re.search(r"\.sheet-credit \{(.*?)\}", site_css(), re.S)[1]
     assert "position: absolute" in rule and "right: 0" in rule
     assert "font-size: 0.294cqw" in rule  # 7 pt at A1, as the PDF
+
+
+# --- custom fonts in the preview ---------------------------------------------------
+
+
+def ygc_faces():
+    """{family: [rule bodies]} of the per-file "ygc-" @font-face rules."""
+    faces = {}
+    for body in re.findall(r"@font-face\s*{([^}]*)}", site_css()):
+        family = re.search(r'font-family:\s*"([^"]+)"', body)[1]
+        if family.startswith("ygc-"):
+            faces.setdefault(family, []).append(body)
+    return faces
+
+
+def test_every_bundled_font_has_exactly_one_ygc_face_on_its_built_woff2():
+    from web import build_webfonts
+    stems = [Path(n).stem for n in build_webfonts.listed_ttfs()]
+    faces = ygc_faces()
+    assert sorted(faces) == sorted(f"ygc-{s}" for s in stems)
+    for stem in stems:
+        [body] = faces[f"ygc-{stem}"]
+        assert re.search(r'src:\s*url\("([^"]+)"\)', body)[1] == f"/static/fonts/{stem}.woff2"
+        for decl in ("font-weight: normal", "font-style: normal", "font-display: swap"):
+            assert decl in body, (stem, decl)
+
+
+SLOTS = ("regular", "bold", "title")
+
+
+@pytest.mark.parametrize("key", list(web_app.STYLES))
+def test_sheet_style_faces_are_the_styles_files(key):
+    from styles import STYLES
+    [body] = css_rules(rf'^\s*\.sheet\[data-style="{key}"\]\s*$')
+    for slot in SLOTS:
+        stem = getattr(STYLES[key], slot)
+        assert re.search(rf'--style-{slot}:\s*"ygc-{re.escape(stem)}"', body), (key, slot)
+
+
+def slot_family(selector):
+    [body] = css_rules(rf"^\s*{selector}\s*$")
+    return re.search(r"font-family:\s*([^;]+);", body)[1], body
+
+
+@pytest.mark.parametrize("selector, slot", [
+    (r"\.sheet", "regular"),  # day numbers, weekdays, events, week numbers, credit, "20"
+    (r"\.cell\.weekend \.n,\s*\.cell\.month span,\s*\.cell\.year b", "bold"),
+    (r"\.sheet-title", "title"),
+])
+def test_preview_slots_map_as_the_pdf_does(selector, slot):
+    family, body = slot_family(selector)
+    assert family.startswith(f"var(--face-{slot}, var(--style-{slot})")
+    # each face is one file at normal weight: never synthesise a bold
+    assert re.search(r"font-weight:\s*normal", body)
+
+
+def test_no_other_sheet_rule_sets_a_font_family_or_weight():
+    css = re.sub(r"/\*.*?\*/", "", site_css(), flags=re.S)
+    slot_selectors = (r"\.sheet", r"\.cell\.weekend \.n,\s*\.cell\.month span,\s*\.cell\.year b",
+                      r"\.sheet-title")
+    for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        selectors = selectors.strip()
+        if any(re.fullmatch(s, selectors) for s in slot_selectors):
+            continue
+        if re.search(r"\.sheet|\.cell|\.grid", selectors):
+            assert not re.search(r"font-family|font-weight", body), selectors

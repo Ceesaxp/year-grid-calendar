@@ -15,6 +15,22 @@
 @font-face { font-family: "Oswald"; src: url("/static/fonts/Oswald-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
 @font-face { font-family: "Unbounded"; src: url("/static/fonts/Unbounded-Black.woff2") format("woff2"); font-weight: 900; font-display: swap; }
 
+/* One face per bundled file, for the sheet and custom fonts: each file is
+   its own family at normal weight, so a bold file is never synthesised. */
+@font-face { font-family: "ygc-IBMPlexSans-Bold"; src: url("/static/fonts/IBMPlexSans-Bold.woff2") format("woff2"); font-weight: normal; font-style: normal; font-display: swap; }
+@font-face { font-family: "ygc-IBMPlexSans-Regular"; src: url("/static/fonts/IBMPlexSans-Regular.woff2") format("woff2"); font-weight: normal; font-style: normal; font-display: swap; }
+@font-face { font-family: "ygc-IBMPlexSansCondensed-Bold"; src: url("/static/fonts/IBMPlexSansCondensed-Bold.woff2") format("woff2"); font-weight: normal; font-style: normal; font-display: swap; }
+@font-face { font-family: "ygc-IBMPlexSansCondensed-Regular"; src: url("/static/fonts/IBMPlexSansCondensed-Regular.woff2") format("woff2"); font-weight: normal; font-style: normal; font-display: swap; }
+@font-face { font-family: "ygc-NotoSans-Bold"; src: url("/static/fonts/NotoSans-Bold.woff2") format("woff2"); font-weight: normal; font-style: normal; font-display: swap; }
+@font-face { font-family: "ygc-NotoSans-Regular"; src: url("/static/fonts/NotoSans-Regular.woff2") format("woff2"); font-weight: normal; font-style: normal; font-display: swap; }
+@font-face { font-family: "ygc-Oswald-Bold"; src: url("/static/fonts/Oswald-Bold.woff2") format("woff2"); font-weight: normal; font-style: normal; font-display: swap; }
+@font-face { font-family: "ygc-Prata-Regular"; src: url("/static/fonts/Prata-Regular.woff2") format("woff2"); font-weight: normal; font-style: normal; font-display: swap; }
+@font-face { font-family: "ygc-PT_Sans-Web-Bold"; src: url("/static/fonts/PT_Sans-Web-Bold.woff2") format("woff2"); font-weight: normal; font-style: normal; font-display: swap; }
+@font-face { font-family: "ygc-PT_Sans-Web-Regular"; src: url("/static/fonts/PT_Sans-Web-Regular.woff2") format("woff2"); font-weight: normal; font-style: normal; font-display: swap; }
+@font-face { font-family: "ygc-SourceSerif4-Bold"; src: url("/static/fonts/SourceSerif4-Bold.woff2") format("woff2"); font-weight: normal; font-style: normal; font-display: swap; }
+@font-face { font-family: "ygc-SourceSerif4-Regular"; src: url("/static/fonts/SourceSerif4-Regular.woff2") format("woff2"); font-weight: normal; font-style: normal; font-display: swap; }
+@font-face { font-family: "ygc-Unbounded-Black"; src: url("/static/fonts/Unbounded-Black.woff2") format("woff2"); font-weight: normal; font-style: normal; font-display: swap; }
+
 /* ---------- Tokens ---------- */
 :root {
   --wall: #E3E4E0;
@@ -92,6 +108,10 @@ a { color: inherit; text-underline-offset: 0.18em; }
   box-shadow: 0 1px 1px rgba(30, 32, 28, .08), 0 14px 32px -12px rgba(30, 32, 28, .35);
   display: flex; flex-direction: column; justify-content: flex-end;
   position: relative;
+  /* the regular slot, as the PDF: day numbers, weekdays, events, week
+     numbers, the credit and the next year's "20" */
+  font-family: var(--face-regular, var(--style-regular)), sans-serif;
+  font-weight: normal;
 }
 .sheet > * { margin-left: calc(100cqw * 17 / 841); margin-right: calc(100cqw * 17 / 841); }
 .sheet.zoomed { width: 260%; }
@@ -99,7 +119,8 @@ a { color: inherit; text-underline-offset: 0.18em; }
 /* --title-fit (preview.js) shrinks a title wider than the grid to fit it */
 .sheet-title {
   --title-size: 3.1cqw;
-  font-weight: 700;
+  font-family: var(--face-title, var(--style-title)), sans-serif;
+  font-weight: normal;
   font-size: calc(var(--title-size) * var(--title-fit, 1));
   line-height: 1;
   margin-bottom: 1.25cqw;
@@ -133,7 +154,7 @@ a { color: inherit; text-underline-offset: 0.18em; }
 .cell .d { line-height: 1; white-space: nowrap; }
 .cell .n { font-size: 0.63cqw; }
 .cell .w { font-size: 0.336cqw; color: var(--graphite); margin-left: 0.16cqw; }
-.cell.weekend .n { color: var(--red); font-weight: 700; }
+.cell.weekend .n { color: var(--red); }
 .cell.next { color: var(--pencil); }
 .cell.next .w { color: var(--pencil); }
 .cell.next.weekend .n { color: #C7737A; }
@@ -168,14 +189,13 @@ a { color: inherit; text-underline-offset: 0.18em; }
 }
 .cell.month span {
   writing-mode: vertical-rl; transform: rotate(180deg);
-  font-weight: 700; font-size: 1.55cqw; line-height: 1; letter-spacing: 0.04em;
+  font-size: 1.55cqw; line-height: 1; letter-spacing: 0.04em;
 }
 .cell.month.next span { color: var(--pencil); }
 .cell.year {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   color: var(--pencil); font-size: 1.25cqw; line-height: 1.1;
 }
-.cell.year b { font-weight: 700; }
 
 /* reflow on year change: the one orchestrated motion */
 .grid.reflowing .cell { opacity: 0; transition: none; }
@@ -183,15 +203,19 @@ a { color: inherit; text-underline-offset: 0.18em; }
   .cell, .grid.reflowing .cell { transition: none; opacity: 1; }
 }
 
-/* per-style faces in the sheet */
-.sheet[data-style="clear"]   { font-family: "PT Sans", sans-serif; }
-.sheet[data-style="compact"] { font-family: "Plex Condensed", sans-serif; }
-.sheet[data-style="classic"] { font-family: "Source Serif", serif; }
-.sheet[data-style="modern"]  { font-family: "Plex Sans", sans-serif; }
-.sheet[data-style="neutral"] { font-family: "Noto Sans", sans-serif; }
-.sheet[data-style="compact"] .sheet-title { font-family: "Oswald", sans-serif; }
-.sheet[data-style="classic"] .sheet-title { font-family: "Prata", serif; font-weight: 400; }
-.sheet[data-style="modern"]  .sheet-title { font-family: "Unbounded", sans-serif; font-weight: 900; --title-size: 2.6cqw; }
+/* per-style faces in the sheet: the files of styles.STYLES, one per slot.
+   preview.js sets --face-regular, --face-bold and --face-title for custom fonts. */
+.sheet[data-style="clear"]   { --style-regular: "ygc-PT_Sans-Web-Regular"; --style-bold: "ygc-PT_Sans-Web-Bold"; --style-title: "ygc-PT_Sans-Web-Bold"; }
+.sheet[data-style="compact"] { --style-regular: "ygc-IBMPlexSansCondensed-Regular"; --style-bold: "ygc-IBMPlexSansCondensed-Bold"; --style-title: "ygc-Oswald-Bold"; }
+.sheet[data-style="classic"] { --style-regular: "ygc-SourceSerif4-Regular"; --style-bold: "ygc-SourceSerif4-Bold"; --style-title: "ygc-Prata-Regular"; }
+.sheet[data-style="modern"]  { --style-regular: "ygc-IBMPlexSans-Regular"; --style-bold: "ygc-IBMPlexSans-Bold"; --style-title: "ygc-Unbounded-Black"; }
+.sheet[data-style="neutral"] { --style-regular: "ygc-NotoSans-Regular"; --style-bold: "ygc-NotoSans-Bold"; --style-title: "ygc-NotoSans-Bold"; }
+/* the bold slot, as the PDF: weekend numbers, month markers, the next year's "28" */
+.cell.weekend .n, .cell.month span, .cell.year b {
+  font-family: var(--face-bold, var(--style-bold)), sans-serif;
+  font-weight: normal;
+}
+.sheet[data-style="modern"]  .sheet-title { --title-size: 2.6cqw; }
 
 .wall figcaption {
   display: flex; gap: 1rem; align-items: baseline; justify-content: space-between;
