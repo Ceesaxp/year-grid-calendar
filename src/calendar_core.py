@@ -152,12 +152,37 @@ class FontSet:
 DEFAULT_FONTS = FontSet("Helvetica", "Helvetica-Bold", "Helvetica-Bold")
 
 
-# Characters a face must have to set ordinary European text: Basic Latin,
-# Latin-1, Latin Extended-A and basic Cyrillic.
-REQUIRED_CHARS = "".join(
-    chr(code)
-    for start, stop in ((0x20, 0x7F), (0xA0, 0x100), (0x100, 0x180), (0x400, 0x460))
-    for code in range(start, stop)
+def _char_range(first: int, last: int, *, without: str = "") -> str:
+    """The characters first..last (inclusive), less those in without."""
+    return "".join(chr(code) for code in range(first, last + 1) if chr(code) not in without)
+
+
+# Latin Extended-A letters of the Latin alphabets in common use. Rarer ones
+# (Maltese Ċ Ġ, Welsh Ŵ Ŷ, Sámi Ŋ, Ĳ, ŉ, ĸ, Ŀ...) are left to the per-string
+# fallback (pick_user_face): PT Sans and Source Serif 4 lack some of them.
+_LATIN_EXTENDED_A_LETTERS = "".join(dict.fromkeys(
+    "ĄąĆćĘęŁłŃńŚśŹźŻż"              # Polish
+    "ČčĎďĚěŇňŘřŠšŤťŮůŽž"           # Czech
+    "ĹĺĽľŔŕ"                       # Slovak (with the Czech letters)
+    "ŐőŰű"                         # Hungarian
+    "ĂăŞşŢţ"                       # Romanian (cedilla forms)
+    "ĐđĆćČčŠšŽž"                   # Croatian, Slovene
+    "ĀāČčĒēĢģĪīĶķĻļŅņŠšŪūŽž"       # Latvian
+    "ĄąČčĘęĖėĮįŠšŲųŪūŽž"           # Lithuanian
+    "ŠšŽž"                         # Estonian, Finnish loanwords
+    "ĞğİıŞş"                       # Turkish
+    "ŌōŒœ"                         # French ligatures; Ō for transliteration
+))
+
+# Characters a font must have to be offered as a custom font: ordinary text in
+# the EU's Latin-script languages (bar Maltese), Turkish and Croatian, and in
+# Russian, Ukrainian, Belarusian, Bulgarian, Serbian and Macedonian Cyrillic.
+REQUIRED_CHARS = (
+    _char_range(0x20, 0x7E)                              # Basic Latin
+    + _char_range(0xA0, 0xFF, without="­µ")    # Latin-1 but soft hyphen, µ
+    + _LATIN_EXTENDED_A_LETTERS
+    + _char_range(0x400, 0x45F, without="ЀЍѐѝ")          # basic Cyrillic but the graves
+    + "Ґґ"                                               # Ukrainian
 )
 
 # The standard PDF fonts are drawn in WinAnsi encoding (about cp1252).

@@ -537,17 +537,11 @@ def test_offered_fonts_are_the_bundled_ttfs_covering_the_required_chars(font_dir
     stems = sorted(p.stem for p in font_dir.glob("*.ttf"))
     offered = web_app.offered_fonts(stems)
     assert "Prata-Regular" not in offered
-    for stem in ("NotoSans-Regular", "NotoSans-Bold", "IBMPlexSans-Regular",
-                 "IBMPlexSans-Bold", "IBMPlexSansCondensed-Regular",
-                 "IBMPlexSansCondensed-Bold"):
+    for stem in ("PT_Sans-Web-Regular", "PT_Sans-Web-Bold", "SourceSerif4-Regular",
+                 "SourceSerif4-Bold", "Oswald-Bold", "Unbounded-Black",
+                 "NotoSans-Regular", "IBMPlexSans-Regular", "IBMPlexSansCondensed-Bold"):
         assert stem in offered, stem
-    assert offered == sorted(s for s in stems if calendar_core_covers(s))
-
-
-def calendar_core_covers(stem):
-    import calendar_core
-    return calendar_core.font_covers(calendar_core.register_font(stem, ""),
-                                     calendar_core.REQUIRED_CHARS)
+    assert offered == sorted(set(stems) - {"Prata-Regular"})
 
 
 def test_an_extra_ttf_lacking_coverage_is_not_offered(font_dir):

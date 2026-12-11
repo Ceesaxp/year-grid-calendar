@@ -665,11 +665,31 @@ def test_cyrillic_word_wider_than_a_line_is_hyphenated(ttf_fonts):
 # --- glyph coverage and font fallback --------------------------------------------
 
 
-def test_required_chars_span_basic_latin_latin1_latin_extended_a_and_cyrillic():
-    required = {ord(ch) for ch in calendar_core.REQUIRED_CHARS}
-    expected = {*range(0x20, 0x7F), *range(0xA0, 0x100), *range(0x100, 0x180),
-                *range(0x400, 0x460)}
-    assert required == expected
+def test_required_chars_are_the_common_european_latin_and_cyrillic_letters():
+    required = calendar_core.REQUIRED_CHARS
+    assert len(set(required)) == len(required)
+    codes = {ord(ch) for ch in required}
+    assert set(range(0x20, 0x7F)) <= codes
+    assert set(range(0xA0, 0x100)) - {0xAD, 0xB5} <= codes
+    assert not {0xAD, 0xB5} & codes  # soft hyphen (invisible), micro sign
+    assert set(range(0x400, 0x460)) - {0x400, 0x40D, 0x450, 0x45D} <= codes
+    assert not {0x400, 0x40D, 0x450, 0x45D} & codes  # Ѐ Ѝ ѐ ѝ
+    # Polish, Czech, Slovak, Hungarian, Romanian, Baltic, Turkish, Croatian, Ukrainian
+    for ch in "ąćęłńśźż čďěňřšťůž ĺľŕ őű ăşţ āēģīķļņū ėįų ğıİ đ Œœ Ґґ":
+        assert ch.isspace() or ch in required, ch
+    # rarer Extended-A letters are left to the per-string fallback
+    for ch in "ĊċĠġŴŵŶŷĲĳŉŊŋĸĿŀ":
+        assert ch not in required, ch
+    assert codes <= {*range(0x20, 0x7F), *range(0xA0, 0x180), *range(0x400, 0x460),
+                     0x490, 0x491}
+
+
+def test_every_bundled_font_but_prata_covers_the_required_chars(ttf_fonts):
+    from styles import STYLES
+    stems = {getattr(s, slot) for s in STYLES.values() for slot in ("regular", "bold", "title")}
+    covering = {stem for stem in stems
+                if calendar_core.font_covers(register_font(stem, ""), calendar_core.REQUIRED_CHARS)}
+    assert covering == stems - {"Prata-Regular"}
 
 
 def test_standard_fonts_cover_winansi_only():
