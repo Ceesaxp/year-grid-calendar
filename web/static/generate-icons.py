@@ -1,199 +1,157 @@
 #!/usr/bin/env python3
-"""Generate app icons for Year Grid Calendar web app."""
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["pillow>=10.0.0"]
+# ///
+"""Draw the app icons and favicons for Year Grid Calendar.
 
-import os
+The motif is the printed sheet: a white sheet holding a small grid in the
+calendar's 31-column logic, with a black month-start rule and a pair of red
+weekend cells. Everything is drawn on whole pixels in the site palette, read
+from site.css, with no antialiasing, so each size is crisp and reproducible.
 
-from PIL import Image, ImageDraw, ImageFont
+    uv run --with pillow web/static/generate-icons.py
+"""
 
-# Icon sizes for various platforms
-SIZES = {
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+STATIC = Path(__file__).resolve().parent
+
+
+def site_palette(css: str) -> dict[str, tuple[int, int, int]]:
+    """The six-digit custom-property colours in site.css, by name."""
+    return {name: tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))
+            for name, value in re.findall(r"--([\w-]+):\s*#([0-9A-Fa-f]{6})\b", css)}
+
+
+PALETTE = site_palette((STATIC / "site.css").read_text())
+WALL, SHEET, INK, RED = (PALETTE[n] for n in ("wall", "sheet", "ink", "red"))
+HAIR, GRID_HAIR = PALETTE["hair"], PALETTE["grid-hair"]
+
+
+@dataclass(frozen=True)
+class Grid:
+    """A grid of cols x rows cells. red: (row, col) cells filled red.
+    rule: (row, col) whose left edge carries the month-start rule."""
+
+    cols: int
+    rows: int
+    red: tuple[tuple[int, int], ...]
+    rule: tuple[int, int]
+
+
+# Favicons: the sheet fills the square and the grid frame is the icon's edge.
+# Fewer, larger cells the smaller the icon.
+SMALL_GRIDS = {
+    16: Grid(cols=3, rows=3, red=((1, 2),), rule=(1, 1)),
+    32: Grid(cols=4, rows=4, red=((1, 2), (1, 3)), rule=(2, 1)),
+    48: Grid(cols=5, rows=5, red=((1, 3), (1, 4)), rule=(3, 2)),
+}
+
+# Larger icons: the sheet, with a flat shadow, sits on the wall. GRID_SPAN is
+# the grid's width as a share of the icon. Android icons are maskable, so their
+# sheet stays inside the safe zone, a centred circle 80% of the icon wide.
+LARGE_GRID = Grid(cols=8, rows=5, red=((1, 5), (1, 6)), rule=(3, 3))
+GRID_SPAN = 0.64
+MASKABLE_GRID_SPAN = 0.51
+
+PNG_ICONS = {
+    "favicon-16x16.png": 16,
+    "favicon-32x32.png": 32,
+    "favicon-96x96.png": 96,
     "apple-touch-icon.png": 180,
     "apple-touch-icon-precomposed.png": 180,
     "apple-touch-icon-120x120.png": 120,
     "apple-touch-icon-152x152.png": 152,
     "apple-touch-icon-167x167.png": 167,
     "apple-touch-icon-180x180.png": 180,
-    "favicon-16x16.png": 16,
-    "favicon-32x32.png": 32,
-    "favicon-96x96.png": 96,
-    "favicon.ico": 32,  # Will be converted to ICO
     "android-chrome-192x192.png": 192,
     "android-chrome-512x512.png": 512,
 }
-
-# Calendar emoji or design
-EMOJI = "📅"
-
-# Colors
-BACKGROUND_COLOR = (102, 126, 234)  # Purple/blue gradient color
-TEXT_COLOR = (255, 255, 255)  # White
+ICO_SIZES = (16, 32, 48)
 
 
-def create_icon(size, emoji=EMOJI):
-    """Create an icon with emoji or simple calendar design."""
+def lines(start: int, length: int, cells: int, hair: int) -> list[int]:
+    """Left (or top) edge of each cell, then the far edge, for cells of near
+    equal size separated by hair-wide lines across length pixels."""
+    span = length + hair
+    return [start + round(i * span / cells) for i in range(cells)] + [start + length + hair]
 
-    # Create image with colored background
-    img = Image.new("RGB", (size, size), BACKGROUND_COLOR)
-    draw = ImageDraw.Draw(img)
 
-    # Try to use emoji first (if font supports it)
-    try:
-        # Try to load a font that supports emoji
-        font_size = int(size * 0.6)
+def draw_grid(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int],
+              grid: Grid, frame: int, hair: int, rule: int, hair_colour) -> None:
+    """Draw grid inside box (left, top, right, bottom exclusive): a black
+    frame, hairlines between cells, red cells and one month-start rule."""
+    left, top, right, bottom = box
+    draw.rectangle((left, top, right - 1, bottom - 1), fill=INK)
+    inner_l, inner_t = left + frame, top + frame
+    xs = lines(inner_l, right - frame - inner_l, grid.cols, hair)
+    ys = lines(inner_t, bottom - frame - inner_t, grid.rows, hair)
+    draw.rectangle((inner_l, inner_t, right - frame - 1, bottom - frame - 1), fill=hair_colour)
+    for r in range(grid.rows):
+        for c in range(grid.cols):
+            fill = RED if (r, c) in grid.red else SHEET
+            draw.rectangle((xs[c], ys[r], xs[c + 1] - hair - 1, ys[r + 1] - hair - 1), fill=fill)
+    r, c = grid.rule
+    x = xs[c] - hair
+    draw.rectangle((x, ys[r] - hair, x + rule - 1, ys[r + 1] - 1), fill=INK)
 
-        # Try different fonts that might have emoji support
-        font_paths = [
-            "/System/Library/Fonts/Apple Color Emoji.ttc",  # macOS
-            "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",  # Linux
-            "seguiemj.ttf",  # Windows
-        ]
 
-        font = None
-        for font_path in font_paths:
-            if os.path.exists(font_path):
-                try:
-                    font = ImageFont.truetype(font_path, font_size)
-                    break
-                except:
-                    continue
-
-        if font:
-            # Draw emoji
-            bbox = draw.textbbox((0, 0), emoji, font=font)
-            text_width = bbox[2] - bbox[0]
-            text_height = bbox[3] - bbox[1]
-            x = (size - text_width) // 2 - bbox[0]
-            y = (size - text_height) // 2 - bbox[1]
-            draw.text((x, y), emoji, fill=TEXT_COLOR, font=font)
-        else:
-            raise Exception("No emoji font found")
-
-    except Exception:
-        # Fallback: Draw simple calendar grid icon
-        padding = int(size * 0.15)
-
-        # Draw calendar outline
-        draw.rectangle(
-            [padding, padding, size - padding, size - padding],
-            outline=TEXT_COLOR,
-            width=max(2, size // 40),
-        )
-
-        # Draw header bar
-        header_height = padding + int(size * 0.15)
-        draw.rectangle(
-            [padding, padding, size - padding, header_height],
-            fill=TEXT_COLOR,
-        )
-
-        # Draw grid (3x3 for simplicity)
-        grid_start = header_height + int(size * 0.05)
-        grid_size = size - padding - grid_start
-        cell_size = grid_size // 3
-
-        for i in range(1, 3):
-            # Vertical lines
-            x = padding + i * cell_size
-            draw.line(
-                [(x, grid_start), (x, size - padding)],
-                fill=TEXT_COLOR,
-                width=max(1, size // 60),
-            )
-            # Horizontal lines
-            y = grid_start + i * cell_size
-            draw.line(
-                [(padding, y), (size - padding, y)],
-                fill=TEXT_COLOR,
-                width=max(1, size // 60),
-            )
-
+def small_icon(size: int) -> Image.Image:
+    """A favicon: the grid fills the square, its frame the icon's edge."""
+    grid = SMALL_GRIDS[size]
+    frame = 1 if size < 32 else 2
+    img = Image.new("RGB", (size, size), SHEET)
+    draw_grid(ImageDraw.Draw(img), (0, 0, size, size), grid,
+              frame=frame, hair=1, rule=frame + 1, hair_colour=HAIR)
     return img
 
 
-def create_favicon_ico(img_32):
-    """Create multi-size ICO file."""
-    sizes = [16, 32]
-    icons = []
+def large_icon(size: int, span: float = GRID_SPAN) -> Image.Image:
+    """A touch or Android icon: the sheet, with a flat shadow, on the wall."""
+    grid = LARGE_GRID
+    frame = max(2, round(size / 100))
+    hair = max(1, round(size / 180))
+    rule = max(3, round(size / 60))
+    pitch = round(size * span / grid.cols)
+    grid_w = grid.cols * pitch - hair + 2 * frame
+    grid_h = grid.rows * pitch - hair + 2 * frame
+    pad = round(size * 0.045)
+    sheet_w, sheet_h = grid_w + 2 * pad, grid_h + 2 * pad
+    sheet_l, sheet_t = (size - sheet_w) // 2, (size - sheet_h) // 2
+    shadow = max(1, round(size / 90))
 
-    for size in sizes:
-        if size == 32:
-            icons.append(img_32)
-        else:
-            icons.append(img_32.resize((size, size), Image.Resampling.LANCZOS))
+    img = Image.new("RGB", (size, size), WALL)
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((sheet_l + shadow, sheet_t + shadow,
+                    sheet_l + sheet_w + shadow - 1, sheet_t + sheet_h + shadow - 1), fill=HAIR)
+    draw.rectangle((sheet_l, sheet_t, sheet_l + sheet_w - 1, sheet_t + sheet_h - 1), fill=SHEET)
+    gl, gt = sheet_l + pad, sheet_t + pad
+    draw_grid(draw, (gl, gt, gl + grid_w, gt + grid_h), grid,
+              frame=frame, hair=hair, rule=rule, hair_colour=GRID_HAIR)
+    return img
 
-    return icons
+
+def icon(name: str, size: int) -> Image.Image:
+    if size in SMALL_GRIDS:
+        return small_icon(size)
+    if name.startswith("android-chrome-"):
+        return large_icon(size, MASKABLE_GRID_SPAN)
+    return large_icon(size)
 
 
-def main():
-    """Generate all icon sizes."""
-    print("📱 Generating app icons...")
-    print("")
-
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-
-    ico_images = []
-    img_32 = None
-
-    for filename, size in SIZES.items():
-        print(f"Creating {filename} ({size}x{size})...")
-
-        img = create_icon(size)
-
-        if filename == "favicon.ico":
-            img_32 = img
-            # ICO will be created at the end
-            continue
-
-        output_path = os.path.join(script_dir, filename)
-        img.save(output_path, "PNG", optimize=True)
-        print(f"  ✅ Saved to {filename}")
-
-    # Create favicon.ico with multiple sizes
-    if img_32:
-        print("Creating favicon.ico (multi-size)...")
-        ico_images = create_favicon_ico(img_32)
-        ico_path = os.path.join(script_dir, "favicon.ico")
-        ico_images[0].save(
-            ico_path,
-            format="ICO",
-            sizes=[(16, 16), (32, 32)],
-            append_images=ico_images[1:],
-        )
-        print(f"  ✅ Saved to favicon.ico")
-
-    print("")
-    print("✅ All icons generated successfully!")
-    print("")
-    print("Add these to your HTML <head>:")
-    print("")
-    print("<!-- Favicons -->")
-    print(
-        '<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png">'
-    )
-    print(
-        '<link rel="icon" type="image/png" sizes="96x96" href="/static/favicon-96x96.png">'
-    )
-    print(
-        '<link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png">'
-    )
-    print('<link rel="shortcut icon" href="/static/favicon.ico">')
-    print("")
-    print("<!-- Apple Touch Icons -->")
-    print(
-        '<link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">'
-    )
-    print(
-        '<link rel="apple-touch-icon-precomposed" href="/static/apple-touch-icon-precomposed.png">'
-    )
-    print("")
-    print("<!-- Android Chrome Icons -->")
-    print(
-        '<link rel="icon" type="image/png" sizes="192x192" href="/static/android-chrome-192x192.png">'
-    )
-    print(
-        '<link rel="icon" type="image/png" sizes="512x512" href="/static/android-chrome-512x512.png">'
-    )
-    print("")
+def main() -> None:
+    for name, size in PNG_ICONS.items():
+        icon(name, size).save(STATIC / name, "PNG", optimize=True)
+        print(f"{name} ({size}x{size})")
+    base, *rest = (small_icon(s) for s in sorted(ICO_SIZES, reverse=True))
+    base.save(STATIC / "favicon.ico", format="ICO",
+              sizes=[(s, s) for s in ICO_SIZES], append_images=rest)
+    print(f"favicon.ico ({', '.join(f'{s}x{s}' for s in ICO_SIZES)})")
 
 
 if __name__ == "__main__":
