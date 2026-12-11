@@ -217,11 +217,25 @@ WIDE_FALLBACK = "NotoSans-Regular"
 
 
 def _wide_fallback() -> tuple[str, ...]:
-    """WIDE_FALLBACK's registered name, if its file is registered; else ()."""
+    """WIDE_FALLBACK's registered name, registering its file on first need;
+    () if the file is not installed or fails to load."""
     for path, name in list(_REGISTERED_FONTS.items()):
         if name and Path(path).stem == WIDE_FALLBACK:
             return (name,)
-    return ()
+    if find_font(WIDE_FALLBACK) is None:  # checked first: register_font warns on a miss
+        return ()
+    name = register_font(WIDE_FALLBACK, "")
+    return (name,) if name else ()
+
+
+def pick_user_face(text: str, preferred: str, *fallbacks: str) -> str:
+    """pick_face for user text: when no face of the style covers text, also try
+    WIDE_FALLBACK, registered only then, so plain renders never load it."""
+    face = pick_face(text, preferred, *fallbacks)
+    if font_covers(face, text):
+        return face
+    wide = _distinct(preferred, (*fallbacks, *_wide_fallback()))
+    return pick_face(text, preferred, *wide)
 
 
 def _distinct(preferred: str, faces: tuple[str, ...]) -> tuple[str, ...]:
@@ -230,13 +244,13 @@ def _distinct(preferred: str, faces: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def title_fallbacks(fonts: FontSet) -> tuple[str, ...]:
-    """Faces tried, in order, for a title fonts.title lacks glyphs for."""
-    return _distinct(fonts.title, (fonts.bold, fonts.regular, *_wide_fallback()))
+    """The style's faces tried, in order, for a title fonts.title lacks glyphs for."""
+    return _distinct(fonts.title, (fonts.bold, fonts.regular))
 
 
 def event_fallbacks(fonts: FontSet) -> tuple[str, ...]:
-    """Faces tried, in order, for event text fonts.regular lacks glyphs for."""
-    return _distinct(fonts.regular, (fonts.bold, *_wide_fallback()))
+    """The style's faces tried, in order, for event text fonts.regular lacks glyphs for."""
+    return _distinct(fonts.regular, (fonts.bold,))
 
 
 NOTES_MODES = ("lines", "dots", "none")
@@ -682,15 +696,21 @@ def event_lines(
 
 def event_runs(
     labels: list[tuple[str, bool]], font: str, size: float, max_width: float,
-    max_lines: int = EVENT_MAX_LINES, hidden: int = 0, fallbacks: tuple[str, ...] = (),
+    max_lines: int = EVENT_MAX_LINES, hidden: int = 0,
+    fallbacks: tuple[str, ...] | None = None,
 ) -> list[tuple[str, bool, str]]:
     """event_lines, with the face each line is measured and drawn in:
     (line, muted, face).
 
-    Each label is set in pick_face(label, font, *fallbacks); "+N more" stays
-    in font.
+    With fallbacks (a tuple, possibly empty), each label is set in
+    pick_user_face(label, font, *fallbacks); with None, every label stays in
+    font. "+N more" always stays in font.
     """
-    faces = [pick_face(text[:MAX_EVENT_LENGTH], font, *fallbacks) for text, _ in labels]
+    if fallbacks is None:
+        faces = [font] * len(labels)
+    else:
+        faces = [pick_user_face(text[:MAX_EVENT_LENGTH], font, *fallbacks)
+                 for text, _ in labels]
     lines, shown = _fill_lines(labels, faces, size, max_width, max_lines)
     if shown == len(labels) and not hidden:
         return lines
@@ -970,7 +990,7 @@ def create_calendar_pdf(
         c.scale(scale, scale)
 
     # Title: baseline a fixed distance above the grid
-    title_face = pick_face(title, fonts.title, *title_fallbacks(fonts))
+    title_face = pick_user_face(title, fonts.title, *title_fallbacks(fonts))
     size = title_size(title, title_face)
     c.setFont(title_face, size)
     c.setFillColor(TEXT)

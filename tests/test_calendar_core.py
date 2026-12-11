@@ -792,10 +792,32 @@ def test_fallback_event_lines_wrap_to_the_cell_in_the_face_drawn(ttf_fonts, draw
     assert all(stringWidth(t, face, s) <= max_width for t, face, s in lines)
 
 
-def test_event_in_greek_without_noto_sans_registered_keeps_a_style_face(
-        ttf_fonts, drawn_faces):
+def test_event_in_greek_registers_noto_sans_on_demand(ttf_fonts, drawn_faces):
+    assert calendar_core._REGISTERED_FONTS == {}
+    _render_style("clear", "T", {(1, 6): [DayEvent("Καλημέρα")]})
+    face = _face_of(drawn_faces, "Καλημέρα")
+    assert face.startswith("NotoSans-Regular")
+    assert calendar_core.font_covers(face, "Καλημέρα")
+
+
+def test_event_in_greek_without_a_noto_sans_file_keeps_a_style_face(
+        ttf_fonts, drawn_faces, tmp_path, monkeypatch):
+    import shutil
+    for stem in ("PT_Sans-Web-Regular", "PT_Sans-Web-Bold"):
+        shutil.copy(ttf_fonts / f"{stem}.ttf", tmp_path)
+    monkeypatch.setattr(calendar_core, "FONT_PATHS", [tmp_path])
     fonts = _render_style("clear", "T", {(1, 6): [DayEvent("Καλημέρα")]})
     assert _face_of(drawn_faces, "Καλημέρα") in (fonts.regular, fonts.bold)
+
+
+def test_plain_latin_render_neither_registers_nor_embeds_noto_sans(ttf_fonts):
+    fonts = setup_style("clear")
+    buf = io.BytesIO()
+    create_calendar_pdf(buf, 2027, "Family 2027 ćčš", {(1, 5): [DayEvent("Dentist ćčšž")]},
+                        options=RenderOptions(fonts=fonts))
+    assert not any("NotoSans" in name for name in _embedded_base_fonts(buf.getvalue()))
+    assert not any(Path(p).stem.startswith("NotoSans")
+                   for p in calendar_core._REGISTERED_FONTS)
 
 
 def test_more_line_and_fixed_strings_stay_in_the_style_faces(ttf_fonts, drawn_faces):
