@@ -385,11 +385,20 @@
     });
   }
 
+  // A new style takes all its own faces: choosing one (a change of the
+  // "style" field) sets every custom font select back to "Style default".
+  // True if the selects were reset.
+  function fontsAfterChange(fieldName, fontSelects) {
+    if (fieldName !== "style") return false;
+    for (const select of fontSelects) select.value = "";
+    return true;
+  }
+
   const api = {
     parseEvents, calendarCells, firstDayIndices, eventLabels,
     wrapEvent, eventLines, sheetLines, isoWeek, pyStrip, WEEKDAYS,
     mergeEventsText, textAfterUpload, checkEventsFile, eventsFileSlot, sanitizeTitle, titleScale,
-    effectiveFaces, unpreviewedSlots,
+    effectiveFaces, unpreviewedSlots, fontsAfterChange,
   };
   if (typeof globalThis === "object" && !globalThis.YGCPreview) {
     globalThis.YGCPreview = Object.freeze(api);
@@ -639,7 +648,10 @@
     titleInput.addEventListener("input", renderTitleSoon);
     eventsInput.addEventListener("input", renderSoon);
     weeksInput.addEventListener("change", () => render(false));
-    form.addEventListener("change", sync);
+    form.addEventListener("change", (e) => {
+      fontsAfterChange(e.target.name, FONT_SLOTS.map((slot) => $(FONT_SELECTS[slot])));
+      sync(); // applies the selects: hides the notes and re-renders on a face change
+    });
     $("events-upload").addEventListener("click", () => fileInput.click());
     fileInput.addEventListener("change", () => {
       if (fileInput.files.length) readFile(fileInput.files[0]);
