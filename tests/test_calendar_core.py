@@ -16,6 +16,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.pdfmetrics import stringWidth
 
 import calendar_core
+from conftest import font_registry_without_ttfs
 from calendar_core import (
     DEFAULT_FONTS,
     DayEvent,
@@ -350,7 +351,7 @@ def ttf_fonts(monkeypatch):
         if all((font_dir / f"{n}.ttf").exists() for n in NEEDED_TTFS):
             monkeypatch.setattr(calendar_core, "FONT_PATHS", [font_dir])
             monkeypatch.setattr(calendar_core, "_REGISTERED_FONTS", {})
-            monkeypatch.setattr(pdfmetrics, "_fonts", dict(pdfmetrics._fonts))
+            monkeypatch.setattr(pdfmetrics, "_fonts", font_registry_without_ttfs())
             return font_dir
     pytest.skip(
         "bundled TTF fonts not available: run fonts/download_fonts.sh "

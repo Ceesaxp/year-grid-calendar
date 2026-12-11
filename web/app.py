@@ -48,10 +48,13 @@ from calendar_core import (
     MAX_EVENTS_PER_DAY,
     NOTES_MODES,
     PAPER_SIZES,
+    REQUIRED_CHARS,
     Events,
     RenderOptions,
     create_calendar_pdf,
+    font_covers,
     parse_events_text,
+    register_font,
     setup_style,
     with_font_overrides,
 )
@@ -107,17 +110,18 @@ if FONTS_DIR.exists():
         font_name = font_file.stem
         BUNDLED_FONTS.append(font_name)
 
-# Standard PDF fonts
-STANDARD_FONTS = [
-    "Helvetica",
-    "Helvetica-Bold",
-    "Courier",
-    "Courier-Bold",
-    "Times-Roman",
-    "Times-Bold",
-]
+def offered_fonts(names: Iterable[str]) -> list[str]:
+    """The custom fonts on offer: of names, the font files that register and
+    have every character of REQUIRED_CHARS, sorted. The standard PDF fonts
+    (Helvetica, Times, Courier) cover only WinAnsi, so they are never offered;
+    Helvetica stays only the fallback for a style whose files are missing."""
+    return sorted({name for name in names
+                   if font_covers(register_font(name, ""), REQUIRED_CHARS)})
 
-ALL_FONTS = sorted(set(STANDARD_FONTS + BUNDLED_FONTS))
+
+# The custom font menus and their allowlist. Registers each bundled TTF once,
+# at startup, to read its character map.
+ALL_FONTS = offered_fonts(BUNDLED_FONTS)
 
 # Base URL configuration (set via environment variable or default)
 BASE_URL = os.getenv("BASE_URL", "https://yeargridcalendar.com")
@@ -140,7 +144,7 @@ MAX_FILE_SIZE = 1024 * 1024  # 1MB
 # Whole-request cap: the events file plus room for the other form fields and
 # multipart framing. Enforced before Starlette parses or spools the body.
 MAX_REQUEST_BYTES = env_int("MAX_REQUEST_BYTES", MAX_FILE_SIZE + 64 * 1024)
-ALLOWED_FONTS = set(ALL_FONTS)  # Will be updated after font discovery
+ALLOWED_FONTS = set(ALL_FONTS)  # the offered fonts (validate_font checks ALL_FONTS)
 MIN_YEAR = 1900
 MAX_YEAR = 2200
 # From this month on, the form offers next year's calendar.

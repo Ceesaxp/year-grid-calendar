@@ -19,6 +19,19 @@ EXPECTED_SECURITY_HEADERS = {
 }
 
 
+def font_registry_without_ttfs() -> dict:
+    """A copy of ReportLab's font registry holding only the standard fonts.
+
+    web.app registers the TTFs in fonts/ when it is imported (to check their
+    coverage); a test that resets calendar_core's registration cache must not
+    see those, or its fonts register under suffixed names ("-2").
+    """
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    return {name: font for name, font in pdfmetrics._fonts.items()
+            if not isinstance(font, TTFont)}
+
+
 def assert_security_headers(response):
     for name, value in EXPECTED_SECURITY_HEADERS.items():
         assert response.headers.get(name) == value, f"{name} on {response.url}"

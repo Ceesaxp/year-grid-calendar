@@ -43,8 +43,6 @@ def page(client):
     '<input type="radio" name="style" value="clear" checked>',
     '<input type="radio" name="paper" value="A1" checked>',
     '<option value="" selected>Style default</option>',
-    '<option value="Helvetica">Helvetica</option>',
-    '<option value="Helvetica-Bold">Helvetica-Bold</option>',
     f"The first {web_app.MAX_EVENT_LINES} event lines are read, and each day keeps "
     f"up to {web_app.MAX_EVENTS_PER_DAY} events.",
     f'<script src="/static/preview.js?v={web_app.ASSET_VERSIONS["preview.js"]}" defer></script>',

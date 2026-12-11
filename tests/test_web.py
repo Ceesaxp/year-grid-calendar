@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import web.app as web_app
-from conftest import assert_security_headers
+from conftest import assert_security_headers, font_registry_without_ttfs
 
 
 @pytest.fixture
@@ -18,8 +18,7 @@ def client():
 
 
 def generate(client, **overrides):
-    data = {"year": "2026", "title": "", "font": "Helvetica",
-            "bold_font": "Helvetica-Bold", "title_font": "Helvetica-Bold"}
+    data = {"year": "2026", "title": "", "font": "", "bold_font": "", "title_font": ""}
     files = overrides.pop("files", None)
     data.update(overrides)
     return client.post("/generate", data=data, files=files)
@@ -237,7 +236,9 @@ def test_should_treat_blank_custom_fonts_as_style_defaults(client, captured):
     assert captured[0].fonts == web_app.setup_style("classic")
 
 
-def test_custom_font_overrides_only_its_face(client, captured):
+def test_custom_font_overrides_only_its_face(client, captured, monkeypatch):
+    # a stand-in allowlist: Times-Bold needs no font file to register
+    monkeypatch.setattr(web_app, "ALL_FONTS", ["Times-Bold"])
     response = post(client, style="classic", title_font="Times-Bold")
     assert response.status_code == 200
     style_fonts = web_app.setup_style("classic")
@@ -504,3 +505,78 @@ def test_registers_the_woff2_media_type_missing_from_slim_images(monkeypatch):
 @pytest.mark.parametrize("path", ["/", "/health", "/sitemap.xml", "/staticx/a.js"])
 def test_pages_outside_static_get_no_cache_control_from_the_middleware(path):
     assert run_cache_middleware(path, 200) is None
+
+
+# --- the fonts on offer: bundled TTFs covering REQUIRED_CHARS ----------------------
+
+REPO_FONTS = Path(__file__).resolve().parent.parent / "fonts"
+
+
+@pytest.fixture
+def font_dir(monkeypatch, tmp_path):
+    """A scratch copy of font lookup over the bundled TTFs; skip if absent."""
+    import os
+    from reportlab.pdfbase import pdfmetrics
+    import calendar_core
+    from styles import STYLES
+    stems = {getattr(s, slot) for s in STYLES.values() for slot in ("regular", "bold", "title")}
+    for candidate in (REPO_FONTS, os.environ.get("YGC_FONTS_DIR")):
+        if candidate and all((Path(candidate) / f"{s}.ttf").exists() for s in stems):
+            fonts = tmp_path / "fonts"
+            fonts.mkdir()
+            for stem in stems:
+                (fonts / f"{stem}.ttf").symlink_to(Path(candidate) / f"{stem}.ttf")
+            monkeypatch.setattr(calendar_core, "FONT_PATHS", [fonts])
+            monkeypatch.setattr(calendar_core, "_REGISTERED_FONTS", {})
+            monkeypatch.setattr(pdfmetrics, "_fonts", font_registry_without_ttfs())
+            return fonts
+    pytest.skip("bundled TTFs not available: run fonts/download_fonts.sh or set YGC_FONTS_DIR")
+
+
+def test_offered_fonts_are_the_bundled_ttfs_covering_the_required_chars(font_dir):
+    stems = sorted(p.stem for p in font_dir.glob("*.ttf"))
+    offered = web_app.offered_fonts(stems)
+    assert "Prata-Regular" not in offered
+    for stem in ("NotoSans-Regular", "NotoSans-Bold", "IBMPlexSans-Regular",
+                 "IBMPlexSans-Bold", "IBMPlexSansCondensed-Regular",
+                 "IBMPlexSansCondensed-Bold"):
+        assert stem in offered, stem
+    assert offered == sorted(s for s in stems if calendar_core_covers(s))
+
+
+def calendar_core_covers(stem):
+    import calendar_core
+    return calendar_core.font_covers(calendar_core.register_font(stem, ""),
+                                     calendar_core.REQUIRED_CHARS)
+
+
+def test_an_extra_ttf_lacking_coverage_is_not_offered(font_dir):
+    (font_dir / "Extra-Regular.ttf").symlink_to((font_dir / "Prata-Regular.ttf").resolve())
+    (font_dir / "Wide-Regular.ttf").symlink_to((font_dir / "NotoSans-Regular.ttf").resolve())
+    assert web_app.offered_fonts(["Extra-Regular", "Wide-Regular"]) == ["Wide-Regular"]
+
+
+def test_standard_pdf_fonts_are_never_offered():
+    assert web_app.offered_fonts(["Helvetica", "Helvetica-Bold", "Times-Bold", "Courier"]) == []
+    assert not {"Helvetica", "Helvetica-Bold", "Times-Roman", "Courier"} & set(web_app.ALL_FONTS)
+    assert web_app.ALLOWED_FONTS == set(web_app.ALL_FONTS)
+
+
+def test_home_page_does_not_offer_helvetica(client):
+    html = client.get("/").text
+    assert 'value="Helvetica' not in html and 'value="Times' not in html
+    assert 'value="Courier' not in html
+
+
+@pytest.mark.parametrize("field, label", [("font", "regular font"), ("bold_font", "bold font"),
+                                          ("title_font", "title font")])
+def test_a_removed_standard_font_is_refused_with_the_fixed_message(client, captured, field, label):
+    response = post(client, **{field: "Helvetica-Bold" if field != "font" else "Helvetica"})
+    assert response.status_code == 400
+    assert response.json()["detail"] == f"Unknown {label}; choose one of the listed fonts."
+    assert captured == []
+
+
+def test_health_counts_the_offered_fonts(client, monkeypatch):
+    monkeypatch.setattr(web_app, "ALL_FONTS", ["NotoSans-Regular", "NotoSans-Bold"])
+    assert client.get("/health").json()["total_fonts"] == 2
