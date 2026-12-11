@@ -1,18 +1,27 @@
 """FastAPI web application for year grid calendar generator."""
 
+import io
 import logging
+import math
 import os
-import re
 import sys
-import tempfile
 import time
-from collections import defaultdict
+from collections import deque
+from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
+import anyio
+import anyio.to_thread
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    Response,
+)
 from fastapi.staticfiles import StaticFiles
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 # Configure logging
 logging.basicConfig(
@@ -23,9 +32,27 @@ logger = logging.getLogger(__name__)
 # Add src directory to path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from calendar_core import create_calendar_pdf, parse_events_file, setup_fonts
+from calendar_core import create_calendar_pdf, parse_events_text, setup_fonts
 
-app = FastAPI(title="Year Grid Calendar Generator")
+
+def log_startup_banner() -> None:
+    """Log operational facts when the application starts."""
+    logger.info("=" * 60)
+    logger.info("Year Grid Calendar Generator - Web Service Starting")
+    logger.info("=" * 60)
+    logger.info(f"Bundled fonts available: {len(BUNDLED_FONTS)}")
+    logger.info(f"Total fonts available: {len(ALL_FONTS)}")
+    logger.info("Server is ready to accept requests")
+    logger.info("=" * 60)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    log_startup_banner()
+    yield
+
+
+app = FastAPI(title="Year Grid Calendar Generator", lifespan=lifespan)
 
 # Mount static files
 STATIC_DIR = Path(__file__).parent / "static"
@@ -56,61 +83,249 @@ ALL_FONTS = sorted(set(STANDARD_FONTS + BUNDLED_FONTS))
 # Base URL configuration (set via environment variable or default)
 BASE_URL = os.getenv("BASE_URL", "https://yeargridcalendar.com")
 
+
+def env_int(name: str, default: int) -> int:
+    """Read a positive integer setting from the environment."""
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    value = int(raw)
+    if value < 1:
+        raise ValueError(f"{name} must be a positive integer")
+    return value
+
+
 # Validation constants
 MAX_TITLE_LENGTH = 200
 MAX_FILE_SIZE = 1024 * 1024  # 1MB
+# Whole-request cap: the events file plus room for the other form fields and
+# multipart framing. Enforced before Starlette parses or spools the body.
+MAX_REQUEST_BYTES = env_int("MAX_REQUEST_BYTES", MAX_FILE_SIZE + 64 * 1024)
 ALLOWED_FONTS = set(ALL_FONTS)  # Will be updated after font discovery
 MIN_YEAR = 1900
 MAX_YEAR = 2200
 
+# Render concurrency: PDF rendering is CPU-bound and runs in worker threads;
+# this caps how many run at once so a burst cannot exhaust the CPU/threadpool.
+MAX_CONCURRENT_RENDERS = env_int("MAX_CONCURRENT_RENDERS", 2)
+RENDER_LIMITER = anyio.CapacityLimiter(MAX_CONCURRENT_RENDERS)
+
 # Rate limiting
-RATE_LIMIT_REQUESTS = 10  # Max requests
-RATE_LIMIT_WINDOW = 60  # Per 60 seconds
-request_counts = defaultdict(list)
+RATE_LIMIT_REQUESTS = env_int("RATE_LIMIT_REQUESTS", 10)  # Max requests
+RATE_LIMIT_WINDOW = env_int("RATE_LIMIT_WINDOW", 60)  # Per this many seconds
+RATE_LIMIT_MAX_TRACKED_IPS = env_int("RATE_LIMIT_MAX_TRACKED_IPS", 10_000)
 
 
-class RateLimitMiddleware(BaseHTTPMiddleware):
-    """Simple rate limiting middleware."""
+class SlidingWindowLimiter:
+    """Per-key sliding-window request counter with bounded memory.
 
-    async def dispatch(self, request: Request, call_next):
-        # Only rate limit /generate endpoint
-        if request.url.path != "/generate":
-            return await call_next(request)
+    Pure: the caller supplies the time, so it is testable with a fake clock.
+    Keys are kept ordered by their most recent accepted hit, so expired keys
+    and the least recently active keys are always at the front.
+    """
 
-        # Get client IP
-        client_ip = request.client.host
+    def __init__(self, max_requests: int, window: float, max_tracked: int = 10_000):
+        self.max_requests = max_requests
+        self.window = window
+        self.max_tracked = max_tracked
+        self._hits: dict[str, deque[float]] = {}
 
-        # Clean old requests
-        current_time = time.time()
-        request_counts[client_ip] = [
-            req_time
-            for req_time in request_counts[client_ip]
-            if current_time - req_time < RATE_LIMIT_WINDOW
-        ]
+    def hit(self, key: str, now: float) -> bool:
+        """Record a request for key at time now; return False if over the limit."""
+        self._purge_expired(now)
+        hits = self._hits.get(key)
+        if hits is not None:
+            while hits and now - hits[0] >= self.window:
+                hits.popleft()
+            if len(hits) >= self.max_requests:
+                return False
+        hits = self._hits.pop(key, None) or deque()
+        hits.append(now)
+        self._hits[key] = hits
+        self._evict_over_cap()
+        return True
 
-        # Check rate limit
-        if len(request_counts[client_ip]) >= RATE_LIMIT_REQUESTS:
-            logger.warning(f"Rate limit exceeded for {client_ip}")
-            return HTMLResponse(
-                content="<h1>429 Too Many Requests</h1><p>Please wait a minute before generating another calendar.</p>",
+    def retry_after(self, key: str, now: float) -> int:
+        """Whole seconds until key's oldest hit leaves the window (at least 1)."""
+        hits = self._hits.get(key)
+        if not hits:
+            return 1
+        return max(1, math.ceil(hits[0] + self.window - now))
+
+    def tracked_keys(self) -> set[str]:
+        return set(self._hits)
+
+    def _purge_expired(self, now: float) -> None:
+        while self._hits:
+            oldest_key = next(iter(self._hits))
+            if now - self._hits[oldest_key][-1] < self.window:
+                break
+            del self._hits[oldest_key]
+
+    def _evict_over_cap(self) -> None:
+        while len(self._hits) > self.max_tracked:
+            del self._hits[next(iter(self._hits))]
+
+
+rate_limiter = SlidingWindowLimiter(
+    RATE_LIMIT_REQUESTS, RATE_LIMIT_WINDOW, RATE_LIMIT_MAX_TRACKED_IPS
+)
+
+
+class RateLimitMiddleware:
+    """Pure ASGI middleware rate limiting POST /generate per client address.
+
+    The key is the ASGI client host, which uvicorn rewrites from the proxy's
+    forwarding headers when FORWARDED_ALLOW_IPS trusts that proxy.
+    """
+
+    def __init__(self, app: ASGIApp, path: str = "/generate"):
+        self.app = app
+        self.path = path
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["path"] != self.path:
+            await self.app(scope, receive, send)
+            return
+
+        client = scope.get("client")
+        key = client[0] if client else "unknown"
+        now = time.monotonic()
+        if not rate_limiter.hit(key, now):
+            logger.warning("Rate limit exceeded for %s", key)
+            response = JSONResponse(
+                {"detail": "Too many requests. Please wait a minute before "
+                           "generating another calendar."},
                 status_code=429,
+                headers={"Retry-After": str(rate_limiter.retry_after(key, now))},
             )
+            await response(scope, receive, send)
+            return
 
-        # Add current request
-        request_counts[client_ip].append(current_time)
-
-        # Add security headers
-        response = await call_next(request)
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["X-XSS-Protection"] = "1; mode=block"
-        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-
-        return response
+        await self.app(scope, receive, send)
 
 
-# Add middleware
+class _BodyTooLarge(Exception):
+    """Raised from the wrapped receive() once the request body exceeds the cap."""
+
+
+class MaxBodySizeMiddleware:
+    """Pure ASGI middleware capping request body size without buffering it.
+
+    A declared Content-Length over the cap is refused before the app runs.
+    Otherwise (e.g. chunked uploads) bytes are counted as the app reads them,
+    and the request is answered with 413 as soon as the cap is crossed.
+    """
+
+    def __init__(self, app: ASGIApp, max_bytes: int):
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        declared = Headers(scope=scope).get("content-length")
+        if declared is not None:
+            try:
+                declared_bytes = int(declared)
+            except ValueError:
+                await self._reply(scope, receive, send, 400, "Invalid Content-Length")
+                return
+            if declared_bytes > self.max_bytes:
+                await self._reply_too_large(scope, receive, send)
+                return
+
+        received = 0
+        response_started = False
+        rejected = False
+
+        async def counting_receive() -> Message:
+            nonlocal received, rejected
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    if not response_started:
+                        rejected = True
+                        await self._reply_too_large(scope, receive, send)
+                    raise _BodyTooLarge()
+            return message
+
+        async def guarded_send(message: Message) -> None:
+            nonlocal response_started
+            if rejected:
+                return  # our 413 has been sent; drop whatever the app answers
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, counting_receive, guarded_send)
+        except _BodyTooLarge:
+            pass
+        except Exception:
+            if not rejected:
+                raise
+
+    async def _reply_too_large(self, scope: Scope, receive: Receive, send: Send) -> None:
+        await self._reply(
+            scope, receive, send, 413,
+            f"Request too large (max {self.max_bytes // 1024} KB)",
+        )
+
+    @staticmethod
+    async def _reply(
+        scope: Scope, receive: Receive, send: Send, status: int, detail: str
+    ) -> None:
+        await JSONResponse({"detail": detail}, status_code=status)(scope, receive, send)
+
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "X-XSS-Protection": "0",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; connect-src 'self'; object-src 'none'; "
+        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    ),
+}
+HSTS_HEADER = "max-age=31536000; includeSubDomains"
+
+
+class SecurityHeadersMiddleware:
+    """Pure ASGI middleware adding security headers to every HTTP response."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        is_https = scope.get("scheme") == "https"
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for name, value in SECURITY_HEADERS.items():
+                    headers[name] = value
+                if is_https:
+                    headers["Strict-Transport-Security"] = HSTS_HEADER
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+# Add middleware: the last added is the outermost, so security headers wrap
+# every response produced by the inner middleware (429, 413) and the app.
+app.add_middleware(MaxBodySizeMiddleware, max_bytes=MAX_REQUEST_BYTES)
 app.add_middleware(RateLimitMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 def sanitize_title(title: str) -> str:
@@ -237,18 +452,6 @@ def validate_events_file(file: UploadFile) -> None:
         raise HTTPException(status_code=400, detail="Invalid filename")
 
     # File size will be checked during read
-
-
-@app.on_event("startup")
-async def startup_event():
-    """Log when the application starts."""
-    logger.info("=" * 60)
-    logger.info("Year Grid Calendar Generator - Web Service Starting")
-    logger.info("=" * 60)
-    logger.info(f"Bundled fonts available: {len(BUNDLED_FONTS)}")
-    logger.info(f"Total fonts available: {len(ALL_FONTS)}")
-    logger.info("Server is ready to accept requests")
-    logger.info("=" * 60)
 
 
 def generate_font_options(selected=None):
@@ -571,57 +774,7 @@ async def home():
             </footer>
         </div>
 
-        <script>
-            const form = document.getElementById('calendarForm');
-            const submitBtn = document.getElementById('submitBtn');
-            const container = document.querySelector('.container');
-
-            form.addEventListener('submit', async function(e) {{
-                e.preventDefault();
-
-                // Show loading state
-                container.classList.add('loading');
-                submitBtn.disabled = true;
-
-                try {{
-                    // Create FormData from form
-                    const formData = new FormData(form);
-
-                    // Send request
-                    const response = await fetch('/generate', {{
-                        method: 'POST',
-                        body: formData
-                    }});
-
-                    if (!response.ok) {{
-                        throw new Error('Failed to generate calendar');
-                    }}
-
-                    // Get the PDF as a blob
-                    const blob = await response.blob();
-
-                    // Create download link
-                    const url = window.URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    const year = formData.get('year');
-                    a.download = `calendar_${{year}}.pdf`;
-                    document.body.appendChild(a);
-                    a.click();
-
-                    // Cleanup
-                    window.URL.revokeObjectURL(url);
-                    document.body.removeChild(a);
-
-                }} catch (error) {{
-                    alert('Error generating calendar: ' + error.message);
-                }} finally {{
-                    // Reset loading state
-                    container.classList.remove('loading');
-                    submitBtn.disabled = false;
-                }}
-            }});
-        </script>
+        <script src="/static/app.js" defer></script>
     </body>
     </html>
     """
@@ -648,97 +801,75 @@ async def generate_calendar(
 
         if events_file and events_file.filename:
             validate_events_file(events_file)
-
-        # Set title to year if not provided
-        calendar_title = title if title else str(year)
-
-        # Log the request
-        logger.info(
-            f"Calendar generation request: year={year}, title='{calendar_title}', fonts=({font}, {bold_font}, {title_font})"
-        )
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Validation error: {e}")
+        logger.error("Validation error: %s", type(e).__name__)
         raise HTTPException(status_code=400, detail="Invalid input parameters")
 
-    # Setup fonts
-    setup_fonts(font=font, bold_font=bold_font, title_font=title_font)
+    # Set title to year if not provided
+    calendar_title = title if title else str(year)
 
-    # Handle events file if provided
-    events = {}
-    events_tmp_path = None
-
+    events: dict[tuple[int, int], str] = {}
     if events_file and events_file.filename:
-        try:
-            # Read file content with size limit
-            content = await events_file.read(MAX_FILE_SIZE + 1)
+        events = await read_events(events_file, year)
 
-            if len(content) > MAX_FILE_SIZE:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Events file too large (max {MAX_FILE_SIZE // 1024}KB)",
-                )
-
-            # Validate UTF-8 encoding
-            try:
-                content.decode("utf-8")
-            except UnicodeDecodeError:
-                raise HTTPException(
-                    status_code=400, detail="Events file must be UTF-8 encoded"
-                )
-
-            # Save uploaded file temporarily with UTF-8 encoding
-            with tempfile.NamedTemporaryFile(
-                delete=False, suffix=".txt", mode="wb"
-            ) as tmp:
-                tmp.write(content)
-                events_tmp_path = tmp.name
-
-            # Parse events
-            events = parse_events_file(events_tmp_path, year)
-            logger.info(f"Parsed {len(events)} events from uploaded file")
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.error(f"Error processing events file: {e}")
-            raise HTTPException(status_code=400, detail="Failed to process events file")
-
-    # Generate PDF
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
-        output_path = tmp.name
+    # Operational data only: never the title text or event contents.
+    logger.info(
+        "Calendar generation request: year=%d fonts=(%s, %s, %s) events=%d title_len=%d",
+        year, font, bold_font, title_font, len(events), len(calendar_title),
+    )
 
     try:
-        create_calendar_pdf(output_path, year, calendar_title, events)
-        logger.info(f"Successfully generated calendar PDF: {calendar_title}")
-
-        # Sanitize filename for download
-        safe_filename = f"calendar_{year}.pdf"
-        safe_filename = re.sub(r"[^\w\-_\.]", "_", safe_filename)
-
-        # Return PDF as download
-        return FileResponse(
-            output_path,
-            media_type="application/pdf",
-            filename=safe_filename,
-            headers={"Content-Disposition": f'attachment; filename="{safe_filename}"'},
+        pdf = await anyio.to_thread.run_sync(
+            render_calendar_pdf, year, calendar_title, events,
+            font, bold_font, title_font,
+            limiter=RENDER_LIMITER,
         )
     except Exception as e:
-        logger.error(f"Error generating calendar: {e}")
-        # Cleanup temp files on error
-        try:
-            if os.path.exists(output_path):
-                os.unlink(output_path)
-        except:
-            pass
+        logger.error("Error generating calendar: %s", type(e).__name__)
         raise HTTPException(status_code=500, detail="Failed to generate calendar PDF")
-    finally:
-        # Cleanup events temp file
-        if events_tmp_path:
-            try:
-                os.unlink(events_tmp_path)
-            except Exception as e:
-                logger.warning(f"Failed to cleanup temp events file: {e}")
+
+    logger.info("Generated calendar PDF: year=%d bytes=%d", year, len(pdf))
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="calendar_{year}.pdf"'},
+    )
+
+
+async def read_events(events_file: UploadFile, year: int) -> dict[tuple[int, int], str]:
+    """Read, size-check and decode an uploaded events file in memory, then parse it."""
+    content = await events_file.read(MAX_FILE_SIZE + 1)
+    if len(content) > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Events file too large (max {MAX_FILE_SIZE // 1024}KB)",
+        )
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        raise HTTPException(status_code=400, detail="Events file must be UTF-8 encoded")
+    try:
+        return parse_events_text(text, year)
+    except Exception as e:
+        logger.error("Error processing events file: %s", type(e).__name__)
+        raise HTTPException(status_code=400, detail="Failed to process events file")
+
+
+def render_calendar_pdf(
+    year: int,
+    title: str,
+    events: dict[tuple[int, int], str],
+    font: str,
+    bold_font: str,
+    title_font: str,
+) -> bytes:
+    """CPU-bound: register fonts and render the PDF into memory. Run in a thread."""
+    fonts = setup_fonts(font=font, bold_font=bold_font, title_font=title_font)
+    buffer = io.BytesIO()
+    create_calendar_pdf(buffer, year, title, events, fonts)
+    return buffer.getvalue()
 
 
 @app.get("/health")
