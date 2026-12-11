@@ -64,7 +64,7 @@ Once running, open your browser to:
    - Select year
    - Enter optional title
    - Choose a style and paper size (custom fonts under "Advanced")
-   - Upload events file (optional)
+   - Type events and/or upload an events file (optional)
 3. Click "Generate Calendar PDF"
 4. PDF downloads automatically
 
@@ -90,6 +90,14 @@ curl -X POST http://localhost:8000/generate \
 curl -X POST http://localhost:8000/generate \
   -F "year=2026" \
   -F "events_file=@events.txt" \
+  -o test_calendar.pdf
+```
+
+**With typed events (merged before any file):**
+```bash
+curl -X POST http://localhost:8000/generate \
+  -F "year=2026" \
+  -F $'events_text=01jan  New Year\n10-24jul  Vacation' \
   -o test_calendar.pdf
 ```
 
@@ -212,8 +220,12 @@ Or ensure fonts are installed in:
 ```
 01jan  New Year
 14feb  Valentine's Day
+10jul-24jul  Vacation
+10-24jul  Same range, short form
 ```
-- Format: `DDMMM<spaces>Event description`
+- Format: `DDMMM<spaces>Event description`, or a range `DDMMM-DDMMM` / `DD-DDMMM`
+- Ranges that run backwards or across New Year are skipped
+- Only the first 1000 event lines and 10 events per day are kept
 - Month names are case-insensitive
 - Comments start with `#`
 

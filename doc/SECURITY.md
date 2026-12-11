@@ -26,12 +26,21 @@ This application generates PDF calendars based on user input. While the function
 - **Path Traversal**: Blocks `../`, absolute paths
 - **Basename Only**: Strips directory components
 
-#### Events File Validation
+#### Events File and Typed Events Validation
 - **Extension**: Must be `.txt`
-- **Size Limit**: 1MB maximum
+- **Size Limit**: 1MB maximum for the file, and 1MB (UTF-8 bytes) for events
+  typed in the form (`events_text`); both still sit under the whole-request cap
+  (`MAX_REQUEST_BYTES`, 1MB + 64KB by default), so together they cannot exceed it.
+  A multipart text field over 1MB is refused by Starlette's own part limit
+  (400) before the handler's check runs
 - **Encoding**: Must be valid UTF-8
 - **Path Traversal**: Blocks suspicious filenames
-- **Content**: Parsed safely with regex patterns
+- **Content**: Parsed safely with regex patterns. Typed and file events are
+  parsed as one text, so one set of bounds covers both: at most
+  `MAX_EVENT_LINES` (1000) event lines, `MAX_EVENTS_PER_DAY` (10) events per
+  day and `MAX_EVENT_LENGTH` (200) characters per description. A date range
+  expands to at most 366 days, so even a megabyte of ranges stays bounded
+- **Privacy**: Event text is never logged; only line numbers and counts
 
 ### 2. Rate Limiting
 
