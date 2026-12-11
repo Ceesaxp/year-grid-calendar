@@ -661,12 +661,80 @@ def render_template(
     return template.substitute(mapping)
 
 
+PAGE_TITLE = (
+    "{year} Year Calendar on One Sheet – Printable A1, A2, A3 PDF | Year Grid Calendar"
+)
+PAGE_DESCRIPTION = (
+    "Make a printable {year} wall calendar: every day of the year on one sheet, "
+    "31 columns, weekends in red, your own events. Free PDF for A1, A2 or A3."
+)
+OG_IMAGE_ALT = (
+    "A {year} year calendar on one white sheet: every day in 31 columns, "
+    "weekends in red, with a few events marked."
+)
+
+# The page's questions and answers, verbatim; the FAQPage JSON-LD repeats them.
+FAQ: tuple[tuple[str, str], ...] = (
+    ("Is it free?",
+     "Yes. There is no account and nothing to install. The PDF is made when you "
+     "press download and isn’t kept on the server."),
+    ("Can I print it on A4 or Letter?",
+     "Not well. With 403 cells on one page, A4 makes each day about 9 mm wide, too "
+     "small to read or write in. A3 is the smallest size the layout is designed for."),
+    ("Why do the months not start in the first column?",
+     "So the year has no gaps. A calendar where every month starts at the left "
+     "wastes up to six cells per row and breaks the flow of weeks between months."),
+)
+
+
+def web_application_ld(base_url: str, description: str) -> dict:
+    """schema.org WebApplication data for the home page."""
+    return {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Year Grid Calendar",
+        "url": f"{base_url}/",
+        "description": description,
+        "applicationCategory": "UtilityApplication",
+        "operatingSystem": "Any",
+        "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+        "featureList": [
+            "Every day of the year on one sheet",
+            "Printable PDF for A1, A2 or A3",
+            "Five print styles",
+            "Your own events and date ranges",
+            "Latin and Cyrillic text",
+            "Free, with no account",
+        ],
+    }
+
+
+def faq_page_ld(faq: tuple[tuple[str, str], ...]) -> dict:
+    """schema.org FAQPage data for the page's questions."""
+    return {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+            {
+                "@type": "Question",
+                "name": question,
+                "acceptedAnswer": {"@type": "Answer", "text": answer},
+            }
+            for question, answer in faq
+        ],
+    }
+
+
 def render_home_page(year: int) -> str:
     """The home page HTML, offering a calendar for year."""
+    description = PAGE_DESCRIPTION.format(year=year)
     return render_template(
         INDEX_TEMPLATE,
         text={
             "base_url": BASE_URL,
+            "page_title": PAGE_TITLE.format(year=year),
+            "page_description": description,
+            "og_image_alt": OG_IMAGE_ALT.format(year=year),
             "year": year,
             "min_year": MIN_YEAR,
             "max_year": MAX_YEAR,
@@ -681,7 +749,10 @@ def render_home_page(year: int) -> str:
             "bold_options": generate_bold_font_options(),
             "title_options": generate_bold_font_options(),
         },
-        json_values={"jsonld_url": f"{BASE_URL}/"},
+        json_values={
+            "jsonld_web_application": web_application_ld(BASE_URL, description),
+            "jsonld_faq_page": faq_page_ld(FAQ),
+        },
     )
 
 

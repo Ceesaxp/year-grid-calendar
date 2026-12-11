@@ -4,55 +4,36 @@
     <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Year Grid Calendar Generator - Create Custom Printable Yearly Calendars</title>
+        <title>${page_title}</title>
 
         <!-- SEO Meta Tags -->
-        <meta name="description" content="Free online year grid calendar generator. Create beautiful A1-sized printable yearly calendars in PDF format with custom fonts, titles, and events. Perfect for wall calendars and planning.">
-        <meta name="keywords" content="calendar generator, yearly calendar, printable calendar, PDF calendar, wall calendar, A1 calendar, custom calendar, year planner, 2024 calendar, 2025 calendar, 2026 calendar">
-        <meta name="author" content="Year Grid Calendar Generator">
+        <meta name="description" content="${page_description}">
+        <meta name="author" content="Year Grid Calendar">
         <meta name="robots" content="index, follow">
         <link rel="canonical" href="${base_url}/">
 
         <!-- Open Graph / Facebook -->
         <meta property="og:type" content="website">
         <meta property="og:url" content="${base_url}/">
-        <meta property="og:title" content="Year Grid Calendar Generator - Create Custom Printable Yearly Calendars">
-        <meta property="og:description" content="Free online year grid calendar generator. Create beautiful A1-sized printable yearly calendars in PDF format with custom fonts, titles, and events.">
-        <meta property="og:image" content="${base_url}/static/android-chrome-512x512.png">
-        <meta property="og:site_name" content="Year Grid Calendar Generator">
+        <meta property="og:title" content="${page_title}">
+        <meta property="og:description" content="${page_description}">
+        <meta property="og:image" content="${base_url}/static/og-image.png">
+        <meta property="og:image:width" content="1200">
+        <meta property="og:image:height" content="630">
+        <meta property="og:image:alt" content="${og_image_alt}">
+        <meta property="og:site_name" content="Year Grid Calendar">
 
         <!-- Twitter Card -->
         <meta name="twitter:card" content="summary_large_image">
         <meta name="twitter:url" content="${base_url}/">
-        <meta name="twitter:title" content="Year Grid Calendar Generator - Create Custom Printable Yearly Calendars">
-        <meta name="twitter:description" content="Free online year grid calendar generator. Create beautiful A1-sized printable yearly calendars in PDF format with custom fonts, titles, and events.">
-        <meta name="twitter:image" content="${base_url}/static/android-chrome-512x512.png">
+        <meta name="twitter:title" content="${page_title}">
+        <meta name="twitter:description" content="${page_description}">
+        <meta name="twitter:image" content="${base_url}/static/og-image.png">
+        <meta name="twitter:image:alt" content="${og_image_alt}">
 
-        <!-- JSON-LD Structured Data -->
-        <script type="application/ld+json">
-        {
-          "@context": "https://schema.org",
-          "@type": "WebApplication",
-          "name": "Year Grid Calendar Generator",
-          "url": ${jsonld_url},
-          "description": "Free online year grid calendar generator for creating beautiful A1-sized printable yearly calendars in PDF format",
-          "applicationCategory": "UtilityApplication",
-          "operatingSystem": "Any",
-          "offers": {
-            "@type": "Offer",
-            "price": "0",
-            "priceCurrency": "USD"
-          },
-          "featureList": [
-            "Generate yearly calendars in PDF format",
-            "A1 size printable calendars",
-            "Custom fonts support",
-            "Add custom events and holidays",
-            "Unicode and Cyrillic support",
-            "Free to use"
-          ]
-        }
-        </script>
+        <!-- JSON-LD Structured Data (data, not executed: allowed by the CSP) -->
+        <script type="application/ld+json">${jsonld_web_application}</script>
+        <script type="application/ld+json">${jsonld_faq_page}</script>
 
         <!-- Favicons -->
         <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png">

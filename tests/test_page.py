@@ -1,5 +1,6 @@
 """Tests for the home page template (web/templates/index.html) and its head."""
 
+import html
 import json
 import re
 import string
@@ -52,7 +53,9 @@ def test_home_page_keeps_key_fragments(page, fragment):
 
 def test_home_page_has_no_unsubstituted_placeholders(page):
     assert "${" not in page
-    assert "{{" not in page and "}}" not in page
+    outside_json_ld = re.sub(r"<script type=\"application/ld\+json\">.*?</script>", "",
+                             page, flags=re.S)
+    assert "{{" not in outside_json_ld and "}}" not in outside_json_ld
 
 
 # --- template rendering -------------------------------------------------------
@@ -117,3 +120,100 @@ def test_generate_uses_default_year_when_year_is_omitted(client, frozen_today, m
             'attachment; filename="calendar_2031_A1.pdf"'
         )
     assert years == [2031, 2031]
+
+
+# --- SEO head -------------------------------------------------------------------
+
+TITLE_2031 = ("2031 Year Calendar on One Sheet – Printable A1, A2, A3 PDF "
+              "| Year Grid Calendar")
+DESCRIPTION_2031 = ("Make a printable 2031 wall calendar: every day of the year on one "
+                    "sheet, 31 columns, weekends in red, your own events. Free PDF for "
+                    "A1, A2 or A3.")
+
+
+@pytest.fixture
+def seo_page(client, frozen_today):
+    return client.get("/").text
+
+
+def meta(page, attr, name):
+    found = re.findall(rf'<meta {attr}="{re.escape(name)}" content="([^"]*)">', page)
+    assert len(found) == 1, (name, found)
+    return html.unescape(found[0])
+
+
+def test_title_names_the_default_year(seo_page):
+    assert re.findall(r"<title>(.*?)</title>", seo_page) == [TITLE_2031]
+
+
+def test_meta_description_names_the_default_year(seo_page):
+    assert meta(seo_page, "name", "description") == DESCRIPTION_2031
+
+
+def test_keywords_meta_is_gone(seo_page):
+    assert 'name="keywords"' not in seo_page
+
+
+def test_canonical_open_graph_and_twitter_tags(seo_page):
+    base = web_app.BASE_URL
+    assert f'<link rel="canonical" href="{base}/">' in seo_page
+    assert meta(seo_page, "property", "og:url") == f"{base}/"
+    assert meta(seo_page, "property", "og:title") == TITLE_2031
+    assert meta(seo_page, "property", "og:description") == DESCRIPTION_2031
+    assert meta(seo_page, "property", "og:image") == f"{base}/static/og-image.png"
+    assert meta(seo_page, "property", "og:image:width") == "1200"
+    assert meta(seo_page, "property", "og:image:height") == "630"
+    assert "2031" in meta(seo_page, "property", "og:image:alt")
+    assert meta(seo_page, "name", "twitter:card") == "summary_large_image"
+    assert meta(seo_page, "name", "twitter:title") == TITLE_2031
+    assert meta(seo_page, "name", "twitter:description") == DESCRIPTION_2031
+    assert meta(seo_page, "name", "twitter:image") == f"{base}/static/og-image.png"
+    assert meta(seo_page, "name", "twitter:image:alt") == meta(
+        seo_page, "property", "og:image:alt")
+
+
+def json_ld_blocks(page):
+    return [json.loads(b) for b in re.findall(
+        r'<script type="application/ld\+json">(.*?)</script>', page, re.S)]
+
+
+def test_json_ld_has_one_web_application_and_one_faq_page(seo_page):
+    types = sorted(block["@type"] for block in json_ld_blocks(seo_page))
+    assert types == ["FAQPage", "WebApplication"]
+
+
+def test_json_ld_web_application(seo_page):
+    (app,) = [b for b in json_ld_blocks(seo_page) if b["@type"] == "WebApplication"]
+    assert app["@context"] == "https://schema.org"
+    assert app["url"] == f"{web_app.BASE_URL}/"
+    assert app["offers"]["price"] == "0"
+
+
+# Verbatim from doc/mockups/site/index.html (#faq); the page shows the same text.
+EXPECTED_FAQ = [
+    ("Is it free?",
+     "Yes. There is no account and nothing to install. The PDF is made when you "
+     "press download and isn’t kept on the server."),
+    ("Can I print it on A4 or Letter?",
+     "Not well. With 403 cells on one page, A4 makes each day about 9 mm wide, too "
+     "small to read or write in. A3 is the smallest size the layout is designed for."),
+    ("Why do the months not start in the first column?",
+     "So the year has no gaps. A calendar where every month starts at the left "
+     "wastes up to six cells per row and breaks the flow of weeks between months."),
+]
+
+
+def test_json_ld_faq_page_has_the_three_questions_verbatim(seo_page):
+    (faq,) = [b for b in json_ld_blocks(seo_page) if b["@type"] == "FAQPage"]
+    assert faq["@context"] == "https://schema.org"
+    pairs = [(q["name"], q["acceptedAnswer"]["text"]) for q in faq["mainEntity"]]
+    assert pairs == EXPECTED_FAQ
+    assert all(q["@type"] == "Question" for q in faq["mainEntity"])
+    assert all(q["acceptedAnswer"]["@type"] == "Answer" for q in faq["mainEntity"])
+
+
+def test_only_inline_scripts_are_json_ld_and_there_are_no_event_handlers(seo_page):
+    tags = re.findall(r"<script\b[^>]*>", seo_page, flags=re.IGNORECASE)
+    inline = [t for t in tags if "src=" not in t]
+    assert inline == ['<script type="application/ld+json">'] * 2
+    assert not re.search(r"\son[a-z]+\s*=", seo_page, flags=re.IGNORECASE)
