@@ -23,6 +23,8 @@ fonts/*.otf
 # Test files and scripts
 test*.*
 *_test*
+!tests/test_*.py
+!tests/conftest.py
 
 # Digital Ocean deployment
 .app_id
