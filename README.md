@@ -46,11 +46,11 @@ uvicorn web.app:app --reload
 # Access at http://localhost:8000
 ```
 
-See [LOCAL_DEV.md](LOCAL_DEV.md) for detailed local development guide.
+See [LOCAL_DEV.md](doc/LOCAL_DEV.md) for detailed local development guide.
 
 ### Web Service (Docker Deployment)
 
-See [DEPLOYMENT.md](DEPLOYMENT.md) for complete deployment instructions.
+See [DEPLOYMENT.md](doc/DEPLOYMENT.md) for complete deployment instructions.
 
 ```bash
 # Quick start
@@ -227,7 +227,7 @@ The calendar generator is also available as a web service with a beautiful UI.
 
 ### Deployment
 
-Full deployment instructions available in [DEPLOYMENT.md](DEPLOYMENT.md).
+Full deployment instructions available in [DEPLOYMENT.md](doc/DEPLOYMENT.md).
 
 **Quick deployment:**
 
