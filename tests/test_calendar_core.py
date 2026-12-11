@@ -3,6 +3,7 @@
 import io
 import logging
 import os
+import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -423,3 +424,92 @@ def test_render_options_default_to_standard_fonts_on_a1():
     assert options.paper == "A1"
     assert options.week_numbers is False
 
+
+# --- print styles ------------------------------------------------------------
+
+from styles import DEFAULT_STYLE, STYLES, PrintStyle  # noqa: E402
+
+CYRILLIC_EVENT = "День рождения бабушки Ёлки"
+
+
+def test_style_registry_has_the_five_named_styles():
+    assert list(STYLES) == ["clear", "compact", "classic", "modern", "neutral"]
+    assert DEFAULT_STYLE == "clear"
+    assert STYLES["clear"] == PrintStyle(
+        "clear", "Clear", STYLES["clear"].description, "PT_Sans-Web-Regular",
+        "PT_Sans-Web-Bold", "PT_Sans-Web-Italic", "PT_Sans-Web-Bold",
+    )
+    assert STYLES["compact"].title == "Oswald-Bold"
+    assert STYLES["classic"].italic == "SourceSerif4-It"
+    assert STYLES["modern"].title == "Unbounded-Black"
+    assert STYLES["neutral"].regular == "NotoSans-Regular"
+    for key, style in STYLES.items():
+        assert style.key == key and style.label and style.description
+
+
+def test_every_style_face_is_listed_in_sha256sums():
+    sums = (REPO_FONTS / "SHA256SUMS").read_text().split()
+    listed = {name.removesuffix(".ttf") for name in sums[1::2]}
+    faces = {f for s in STYLES.values() for f in (s.regular, s.bold, s.italic, s.title)}
+    assert faces == listed
+
+
+def test_setup_style_rejects_unknown_key():
+    with pytest.raises(ValueError, match="Unknown style"):
+        calendar_core.setup_style("comic-sans")
+
+
+def test_setup_style_falls_back_to_standard_faces_when_fonts_missing(tmp_path, monkeypatch):
+    monkeypatch.setattr(calendar_core, "FONT_PATHS", [tmp_path])
+    monkeypatch.setattr(calendar_core, "_REGISTERED_FONTS", {})
+    assert calendar_core.setup_style("clear") == FontSet(
+        "Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-Bold"
+    )
+
+
+@pytest.mark.parametrize("key", list(STYLES))
+def test_setup_style_registers_the_style_faces(ttf_fonts, key):
+    style = STYLES[key]
+    assert calendar_core.setup_style(key) == FontSet(
+        style.regular, style.bold, style.italic, style.title
+    )
+
+
+def test_font_overrides_replace_only_the_supplied_faces(ttf_fonts):
+    fonts = calendar_core.setup_style("classic")
+    overridden = calendar_core.with_font_overrides(fonts, bold="NotoSans-Bold")
+    assert overridden == FontSet(
+        "SourceSerif4-Regular", "NotoSans-Bold", "SourceSerif4-It", "Prata-Regular"
+    )
+    assert calendar_core.with_font_overrides(fonts) == fonts
+    assert calendar_core.with_font_overrides(fonts, title="Times-Bold").title == "Times-Bold"
+
+
+def _postscript_name(face: str) -> str:
+    return pdfmetrics.getFont(face).face.name.decode().split("+")[-1]
+
+
+def _embedded_base_fonts(pdf: bytes) -> set[str]:
+    return {m.split(b"+")[-1].decode() for m in re.findall(rb"/BaseFont /(\S+)", pdf)}
+
+
+@pytest.mark.parametrize("key", list(STYLES))
+def test_each_style_renders_embedding_its_own_fonts_with_cyrillic_glyphs(ttf_fonts, key):
+    fonts = calendar_core.setup_style(key)
+    for face in (fonts.regular, fonts.bold, fonts.title):
+        char_to_glyph = pdfmetrics.getFont(face).face.charToGlyph
+        missing = [ch for ch in CYRILLIC_EVENT + "Семья 2027" if ord(ch) not in char_to_glyph]
+        assert missing == [], f"{face} lacks {missing}"
+
+    buf = io.BytesIO()
+    create_calendar_pdf(buf, 2027, "Семья 2027", {(3, 8): CYRILLIC_EVENT},
+                        options=RenderOptions(fonts=fonts))
+    embedded = _embedded_base_fonts(buf.getvalue())
+    expected = {_postscript_name(f) for f in (fonts.regular, fonts.bold, fonts.title)}
+    assert expected <= embedded, (expected, embedded)
+    other_styles = {
+        _postscript_name(f)
+        for k in STYLES if k != key
+        for f in vars(calendar_core.setup_style(k)).values()
+    } - expected
+    assert not (other_styles & embedded)

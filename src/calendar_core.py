@@ -3,7 +3,7 @@
 import logging
 import re
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -14,6 +14,8 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
+
+from styles import STYLES
 
 logger = logging.getLogger(__name__)
 
@@ -556,6 +558,40 @@ def create_calendar_pdf(
         c.save()
     logger.debug(
         "Rendered calendar: year=%d events=%d cells=%d", year, len(events), len(cells)
+    )
+
+
+def setup_style(key: str) -> FontSet:
+    """Register a named print style's faces and return them. Mutates no module state.
+
+    Faces that are not installed fall back to the matching Helvetica face.
+
+    Raises:
+        ValueError: if key is not one of STYLES
+    """
+    style = STYLES.get(key)
+    if style is None:
+        raise ValueError(f"Unknown style: choose one of {', '.join(STYLES)}")
+    return FontSet(
+        regular=register_font(style.regular, "Helvetica"),
+        bold=register_font(style.bold, "Helvetica-Bold"),
+        italic=register_font(style.italic, "Helvetica-Oblique"),
+        title=register_font(style.title, "Helvetica-Bold"),
+    )
+
+
+def with_font_overrides(
+    fonts: FontSet,
+    regular: str | None = None,
+    bold: str | None = None,
+    title: str | None = None,
+) -> FontSet:
+    """Replace the supplied faces of fonts; a face that fails to load is kept."""
+    return replace(
+        fonts,
+        regular=register_font(regular, fonts.regular) if regular else fonts.regular,
+        bold=register_font(bold, fonts.bold) if bold else fonts.bold,
+        title=register_font(title, fonts.title) if title else fonts.title,
     )
 
 
