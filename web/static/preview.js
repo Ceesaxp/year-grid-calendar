@@ -20,17 +20,29 @@
 
   // Python's str.isspace() set, used by str.strip(), str.split() and re's \s
   // (JavaScript's trim() and \s also take U+FEFF and leave out U+001C-1F, U+0085).
+  // Every one is a single UTF-16 code unit. No regex here is anchored at the
+  // end after a "+" (that retries at each position of a long run: quadratic).
   const WS = "\\t\\n\\v\\f\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
-  const STRIP = new RegExp(`^[${WS}]+|[${WS}]+$`, "gu");
-  const RSTRIP = new RegExp(`[${WS}]+$`, "u");
+  const IS_WS = new RegExp(`[${WS}]`, "u");
   const SPLIT = new RegExp(`[${WS}]+`, "u");
   // DDmmm, DDmmm-DDmmm or DD-DDmmm, whitespace, then the event text. Python's
-  // \d is any Unicode decimal digit, hence \p{Nd}.
+  // \d is any Unicode decimal digit, hence \p{Nd}. Linear: anchored at the
+  // start, and "(.+)$" with the s flag always matches the rest at once.
   const EVENT_LINE = new RegExp(
     `^(\\p{Nd}{2})([a-zA-Z]{3})?(?:-(\\p{Nd}{2})([a-zA-Z]{3}))?[${WS}]+(.+)$`, "su");
 
   const chars = (s) => Array.from(s); // code points, as Python slices strings
-  const pyStrip = (s) => s.replace(STRIP, "");
+  const isSpaceAt = (s, i) => IS_WS.test(s[i]);
+  function pyRstrip(s) {
+    let end = s.length;
+    while (end > 0 && isSpaceAt(s, end - 1)) end--;
+    return s.slice(0, end);
+  }
+  function pyStrip(s) {
+    let start = 0;
+    while (start < s.length && isSpaceAt(s, start)) start++;
+    return pyRstrip(s.slice(start));
+  }
   const pySplit = (s) => pyStrip(s).split(SPLIT).filter(Boolean);
   const key = (m, d) => m + "-" + d;
 
@@ -169,7 +181,7 @@
       if (measure(capped.slice(0, mid).join("") + ELLIPSIS) <= maxWidth) lo = mid;
       else hi = mid - 1;
     }
-    return capped.slice(0, lo).join("").replace(RSTRIP, "") + ELLIPSIS;
+    return pyRstrip(capped.slice(0, lo).join("")) + ELLIPSIS;
   }
 
   function longestFittingPrefix(word, maxWidth, measure) {
@@ -270,7 +282,7 @@
 
   const api = {
     parseEvents, calendarCells, firstDayIndices, eventLabels,
-    wrapEvent, eventLines, sheetLines, isoWeek, WEEKDAYS,
+    wrapEvent, eventLines, sheetLines, isoWeek, pyStrip, WEEKDAYS,
   };
   if (typeof globalThis === "object" && !globalThis.YGCPreview) {
     globalThis.YGCPreview = Object.freeze(api);

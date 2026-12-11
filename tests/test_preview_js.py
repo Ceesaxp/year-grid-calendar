@@ -42,12 +42,18 @@ console.log(JSON.stringify(result === undefined ? null : result));
 MEASURE = "__measure__"
 
 
-def call(name, *args):
+def node_or_skip():
     node = shutil.which("node")
     if node is None:
-        pytest.skip("node not installed")
+        reason = "node not installed: the preview.js tests need Node.js on PATH"
+        print(reason)
+        pytest.skip(reason)
+    return node
+
+
+def call(name, *args):
     out = subprocess.run(
-        [node, "-e", HARNESS, str(PREVIEW_JS), name, json.dumps(list(args))],
+        [node_or_skip(), "-e", HARNESS, str(PREVIEW_JS), name, json.dumps(list(args))],
         capture_output=True, text=True, timeout=20,
     )
     assert out.returncode == 0, out.stderr
@@ -249,3 +255,57 @@ def test_parser_matches_calendar_core(year):
 def test_every_days_lines_match_calendar_core(stub_metric, year):
     expected = python_sheet_lines(PARITY_TEXT, year)
     assert call("sheetLines", year, PARITY_TEXT, WIDTH, MEASURE) == expected
+
+
+# --- linear time on long whitespace runs --------------------------------------
+
+# Times parseEvents inside node, so node's start-up is not counted.
+TIMING_HARNESS = r"""
+const fs = require('fs');
+const vm = require('vm');
+const [file, text] = [process.argv[1], process.argv[2]];
+const sandbox = {};
+vm.runInNewContext(fs.readFileSync(file, 'utf8'), sandbox);
+const start = process.hrtime.bigint();
+const result = sandbox.YGCPreview.parseEvents(text, 2026);
+const ms = Number(process.hrtime.bigint() - start) / 1e6;
+console.log(JSON.stringify({ ms, result }));
+"""
+
+
+@pytest.mark.parametrize("space", [" ", " "], ids=["space", "nbsp"])
+def test_should_parse_a_line_with_200k_inner_spaces_in_under_100_ms(space):
+    text = "01jan x" + space * 200_000 + "y"
+    out = subprocess.run([node_or_skip(), "-e", TIMING_HARNESS, str(PREVIEW_JS), text],
+                         capture_output=True, text=True, timeout=300)
+    assert out.returncode == 0, out.stderr
+    timed = json.loads(out.stdout)
+    assert timed["result"]["days"]["1-1"][0]["text"].startswith("x" + space)
+    assert timed["ms"] < 100, f"parseEvents took {timed['ms']:.0f} ms"
+
+
+STRIP_HARNESS = r"""
+const fs = require('fs');
+const vm = require('vm');
+const sandbox = {};
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), sandbox);
+const strip = sandbox.YGCPreview.pyStrip;
+const stripped = [];
+for (let cp = 0; cp <= 0xFFFF; cp++) {
+  if (cp >= 0xD800 && cp <= 0xDFFF) continue;
+  const ch = String.fromCodePoint(cp);
+  if (strip('a' + ch) === 'a' && strip(ch + 'a') === 'a') stripped.push(cp);
+}
+console.log(JSON.stringify({ stripped, sample: strip('   a b\t　'), blank: strip(' \t ') }));
+"""
+
+
+def test_strip_removes_exactly_pythons_whitespace():
+    out = subprocess.run([node_or_skip(), "-e", STRIP_HARNESS, str(PREVIEW_JS)],
+                         capture_output=True, text=True, timeout=20)
+    assert out.returncode == 0, out.stderr
+    result = json.loads(out.stdout)
+    python = [cp for cp in range(0x10000) if not 0xD800 <= cp <= 0xDFFF and chr(cp).isspace()]
+    assert result["stripped"] == python
+    assert result["sample"] == "a b"
+    assert result["blank"] == ""
