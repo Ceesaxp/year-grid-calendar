@@ -135,7 +135,7 @@ a { color: inherit; text-underline-offset: 0.18em; }
 .cell.next .ln, .cell.next .ln.muted { color: var(--pencil); }
 .cell.has-event::after {
   content: ""; position: absolute; top: 0; left: 0; right: 0;
-  height: 0.095cqw; background: var(--red);
+  height: max(1px, 0.095cqw); background: var(--red);
 }
 .cell.next.has-event::after { background: #C7737A; }
 .cell .wk { position: absolute; right: 0.24cqw; bottom: 0.19cqw; font-size: 0.273cqw; line-height: 1; color: var(--pencil); }
