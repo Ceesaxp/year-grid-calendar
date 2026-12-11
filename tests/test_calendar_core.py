@@ -77,6 +77,68 @@ def test_should_keep_at_most_max_events_per_day_dropping_later_ones():
     assert parse_events_text(text, 2026)[(5, 5)] == [DayEvent(f"e{i}") for i in range(10)]
 
 
+# --- date ranges -------------------------------------------------------------
+
+
+def range_positions(events, text):
+    """(month, day) -> pos for every day carrying an event with this text."""
+    return {md: e.pos for md, day in events.items() for e in day if e.text == text}
+
+
+def test_should_mark_every_day_of_a_range_start_mid_and_end():
+    events = parse_events_text("10jul-24jul  Vacation\n", 2026)
+    assert range_positions(events, "Vacation") == {
+        (7, 10): "start", **{(7, d): "mid" for d in range(11, 24)}, (7, 24): "end"}
+    ids = {e.range_id for day in events.values() for e in day}
+    assert len(ids) == 1 and None not in ids
+
+
+def test_should_accept_short_range_form_within_one_month():
+    assert (parse_events_text("10-24jul  Vacation\n", 2026)
+            == parse_events_text("10jul-24jul  Vacation\n", 2026))
+
+
+def test_should_run_a_range_across_a_month_boundary():
+    events = parse_events_text("30jan-02FEB  Trip\n", 2026)
+    assert range_positions(events, "Trip") == {
+        (1, 30): "start", (1, 31): "mid", (2, 1): "mid", (2, 2): "end"}
+
+
+def test_should_give_each_range_its_own_id():
+    events = parse_events_text("01-03mar  A\n02-04mar  B\n", 2026)
+    assert events[(3, 2)][0].range_id != events[(3, 2)][1].range_id
+
+
+def test_should_treat_a_one_day_range_as_a_single_event():
+    assert parse_events_text("05may-05may  Once\n", 2026) == {(5, 5): [DayEvent("Once")]}
+
+
+def test_should_append_range_days_after_earlier_events_on_those_days():
+    events = parse_events_text("11jul  Dentist\n10-12jul  Trip\n", 2026)
+    assert [e.text for e in events[(7, 11)]] == ["Dentist", "Trip"]
+
+
+def test_should_skip_and_count_reversed_year_wrapping_and_invalid_ranges(caplog):
+    caplog.set_level(logging.DEBUG, logger="calendar_core")
+    text = "24jul-10jul  Back\n28dec-03jan  Wrap\n10apr-31apr  Bad\n10-24xyz  Bad\n"
+    assert parse_events_text(text, 2026) == {}
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert warnings == ["Events: 4 lines skipped"]
+
+
+def test_should_include_feb_29_in_a_range_only_in_leap_years():
+    common = parse_events_text("27feb-02mar  Ski\n", 2026)
+    assert (2, 29) not in common
+    assert range_positions(common, "Ski") == {
+        (2, 27): "start", (2, 28): "mid", (3, 1): "mid", (3, 2): "end"}
+    assert range_positions(parse_events_text("27feb-02mar  Ski\n", 2028), "Ski")[(2, 29)] == "mid"
+
+
+def test_should_start_a_range_from_feb_29_on_march_1_in_common_years():
+    events = parse_events_text("29feb-02mar  Ski\n", 2026)
+    assert range_positions(events, "Ski") == {(3, 1): "start", (3, 2): "end"}
+
+
 def test_should_parse_events_file_via_text_parser(tmp_path):
     path = tmp_path / "events.txt"
     path.write_text("25dec  Christmas\n", encoding="utf-8")

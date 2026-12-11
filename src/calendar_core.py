@@ -1,5 +1,6 @@
 """Core calendar generation logic for year grid calendar."""
 
+import calendar
 import logging
 import math
 import re
@@ -292,33 +293,60 @@ def parse_events_file(filepath: str, year: int) -> Events:
         return parse_events_text(f.read(), year)
 
 
+_MONTH_NUMBERS = {abbr.lower(): n for n, abbr in enumerate(MONTH_ABBR, start=1)}
+# Every (month, day) of a leap year in order, so 29 Feb has a place in ranges.
+_LEAP_YEAR_DAYS = [(d.month, d.day)
+                   for d in (date(2000, 1, 1) + timedelta(n) for n in range(366))]
+_LEAP_YEAR_INDEX = {md: i for i, md in enumerate(_LEAP_YEAR_DAYS)}
+# DDmmm, DDmmm-DDmmm or DD-DDmmm, whitespace, then the event text.
+_EVENT_LINE = re.compile(r"^(\d{2})([a-zA-Z]{3})?(?:-(\d{2})([a-zA-Z]{3}))?\s+(.+)$")
+
+
+def _line_days(match: re.Match, year: int) -> list[tuple[int, int]] | None:
+    """The days an event line covers, in order, or None if its dates are invalid.
+
+    A range runs start to end within one year; reversed ranges are invalid.
+    29 Feb inside a range is kept only in leap years.
+    """
+    day1, month1, day2, month2, _ = match.groups()
+    start = (_MONTH_NUMBERS.get((month1 or month2).lower()), int(day1))
+    end = start if day2 is None else (_MONTH_NUMBERS.get(month2.lower()), int(day2))
+    if not all(m and is_valid_month_day(m, d) for m, d in (start, end)):
+        return None
+    first, last = _LEAP_YEAR_INDEX[start], _LEAP_YEAR_INDEX[end]
+    if first > last:
+        return None
+    days = _LEAP_YEAR_DAYS[first:last + 1]
+    if first < last and not calendar.isleap(year):
+        days = [md for md in days if md != (2, 29)]
+    return days
+
+
+def _day_events(text: str, days_count: int, range_id: int) -> list[DayEvent]:
+    """One DayEvent per covered day: "single" for one day, else start/mid/end."""
+    if days_count == 1:
+        return [DayEvent(text)]
+    return ([DayEvent(text, range_id, "start")]
+            + [DayEvent(text, range_id, "mid")] * (days_count - 2)
+            + [DayEvent(text, range_id, "end")])
+
+
 def parse_events_text(text: str, year: int) -> Events:
     """Parse events text and return dictionary of events by (month, day).
 
+    Lines are "DDmmm  text" for one day, or "DDmmm-DDmmm  text" (short form
+    "DD-DDmmm  text" within a month) for every day of a range. Each day keeps
+    at most MAX_EVENTS_PER_DAY events, in file order.
+
     Args:
-        text: Events file contents (format: DDMMM  Event description)
-        year: Year for the calendar
+        text: Events file contents
+        year: Year for the calendar (decides whether ranges include 29 Feb)
 
     Returns:
         Dictionary mapping (month, day) tuples to that day's events
     """
     events: Events = {}
-
-    # Month name to number mapping
-    month_map = {
-        "jan": 1,
-        "feb": 2,
-        "mar": 3,
-        "apr": 4,
-        "may": 5,
-        "jun": 6,
-        "jul": 7,
-        "aug": 8,
-        "sep": 9,
-        "oct": 10,
-        "nov": 11,
-        "dec": 12,
-    }
+    ranges = 0
 
     # Never log line contents: event text is private (see doc/SECURITY.md).
     skipped = 0
@@ -329,18 +357,17 @@ def parse_events_text(text: str, year: int) -> Events:
         if not line or line.startswith("#"):
             continue
 
-        # Parse format: DDMMM  Event description
-        # Match: 2 digits, 3 letters, whitespace, then event text
-        match = re.match(r"^(\d{2})([a-zA-Z]{3})\s+(.+)$", line)
-        if match:
-            day_str, month_str, event_text = match.groups()
-            day = int(day_str)
-            month = month_map.get(month_str.lower())
-
-            if month and is_valid_month_day(month, day):
-                day_events = events.setdefault((month, day), [])
-                if len(day_events) < MAX_EVENTS_PER_DAY:
-                    day_events.append(DayEvent(event_text[:MAX_EVENT_LENGTH]))
+        match = _EVENT_LINE.match(line)
+        if match and (match[2] or match[4]):
+            days = _line_days(match, year)
+            if days:
+                if len(days) > 1:
+                    ranges += 1
+                day_events = _day_events(match[5][:MAX_EVENT_LENGTH], len(days), ranges)
+                for md, event in zip(days, day_events):
+                    kept = events.setdefault(md, [])
+                    if len(kept) < MAX_EVENTS_PER_DAY:
+                        kept.append(event)
                 continue
             logger.debug("Events line %d: invalid date", line_no)
         else:
