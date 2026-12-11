@@ -73,11 +73,6 @@ def test_should_download_pdf_named_for_year_and_paper_on_success():
                       "clicked": True, "loading": False, "sentWholeForm": True}
 
 
-def test_should_post_formdata_built_from_the_whole_form_so_typed_events_are_sent():
-    # FormData(form) carries every named control, the events_text textarea too.
-    assert run_client({"status": 200})["sentWholeForm"] is True
-
-
 def test_should_show_server_detail_on_json_error():
     result = run_client({"status": 429, "contentType": "application/json",
                          "json": {"detail": "Too many requests. Please wait."}})

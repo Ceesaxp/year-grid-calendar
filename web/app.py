@@ -35,6 +35,8 @@ logger = logging.getLogger(__name__)
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from calendar_core import (
+    MAX_EVENT_LINES,
+    MAX_EVENTS_PER_DAY,
     PAPER_SIZES,
     Events,
     RenderOptions,
@@ -890,7 +892,7 @@ async def home():
                 <div class="info">
                     <strong>Events format</strong> (typed above, in a file, or both):<br>
                     <code>01jan  New Year<br>01jan  Brunch<br>10jul-24jul  Vacation<br>28-30sep  Conference</code><br>
-                    <small>One event per line: DDMMM, or a range DDMMM-DDMMM or DD-DDMMM, then spaces and the description. Several events per day are fine. Up to 1000 lines and 10 events per day. Supports Unicode (Cyrillic, etc.)</small>
+                    <small>One event per line: DDMMM, or a range DDMMM-DDMMM or DD-DDMMM, then spaces and the description. Several events per day are fine. Up to {MAX_EVENT_LINES} lines and {MAX_EVENTS_PER_DAY} events per day. Supports Unicode (Cyrillic, etc.)</small>
                 </div>
             </form>
             </main>
