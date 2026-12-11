@@ -103,12 +103,17 @@ if STATIC_DIR.exists():
 
 # Get available fonts
 FONTS_DIR = Path(__file__).parent.parent / "fonts"
-BUNDLED_FONTS = []
 
-if FONTS_DIR.exists():
-    for font_file in FONTS_DIR.glob("*.ttf"):
-        font_name = font_file.stem
-        BUNDLED_FONTS.append(font_name)
+
+def bundled_font_names(fonts_dir: Path) -> list[str]:
+    """The stems of the .ttf files in fonts_dir ([] if it does not exist)."""
+    if not fonts_dir.exists():
+        return []
+    return [font_file.stem for font_file in fonts_dir.glob("*.ttf")]
+
+
+BUNDLED_FONTS = bundled_font_names(FONTS_DIR)
+
 
 def offered_fonts(names: Iterable[str]) -> list[str]:
     """The custom fonts on offer: of names, the font files that register and
