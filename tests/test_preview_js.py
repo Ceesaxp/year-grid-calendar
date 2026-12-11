@@ -287,6 +287,16 @@ def test_should_refuse_a_file_over_1_mb_before_reading_it():
     assert call("checkEventsFile", "events.txt", size - 1) == {"text": None}
 
 
+@pytest.mark.parametrize("name", ["events.csv", "events", "events.txt.pdf", "txt"])
+def test_should_refuse_a_file_whose_name_does_not_end_in_txt(name):
+    assert call("checkEventsFile", name, 10) == {"error": "Events file must be a .txt file"}
+
+
+@pytest.mark.parametrize("name", ["events.txt", "EVENTS.TXT", "a.Txt"])
+def test_should_accept_txt_names_in_any_case(name):
+    assert call("checkEventsFile", name, 10) == {"text": None}
+
+
 def test_should_refuse_a_file_that_is_not_utf8():
     data = "01jan  Café".encode("latin-1")
     assert call("checkEventsFile", "events.txt", len(data), as_bytes(data)) == {

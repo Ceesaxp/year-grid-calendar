@@ -299,6 +299,9 @@
   // decoded as the server does. Without bytes, only the name and size are
   // checked ({text: null} when they pass), so a file can be refused unread.
   function checkEventsFile(name, size, bytes) {
+    if (!name.toLowerCase().endsWith(".txt")) {
+      return { error: "Events file must be a .txt file" }; // the server's wording
+    }
     if (size > MAX_FILE_BYTES) {
       return { error: "That file is larger than 1 MB. Keep events files under 1 MB." };
     }
