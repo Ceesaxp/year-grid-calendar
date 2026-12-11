@@ -130,6 +130,18 @@ MAX_REQUEST_BYTES = env_int("MAX_REQUEST_BYTES", MAX_FILE_SIZE + 64 * 1024)
 ALLOWED_FONTS = set(ALL_FONTS)  # Will be updated after font discovery
 MIN_YEAR = 1900
 MAX_YEAR = 2200
+# From this month on, the form offers next year's calendar.
+NEXT_YEAR_FROM_MONTH = 10
+
+
+def default_year(today: date) -> int:
+    """The year the form offers: this year, or next year from 1 October."""
+    return today.year + 1 if today.month >= NEXT_YEAR_FROM_MONTH else today.year
+
+
+def today_utc() -> date:
+    return datetime.now(timezone.utc).date()
+
 
 # Render concurrency: PDF rendering is CPU-bound and runs in worker threads;
 # this caps how many run at once so a burst cannot exhaust the CPU/threadpool.
@@ -649,12 +661,15 @@ def render_template(
     return template.substitute(mapping)
 
 
-def render_home_page() -> str:
-    """The home page HTML."""
+def render_home_page(year: int) -> str:
+    """The home page HTML, offering a calendar for year."""
     return render_template(
         INDEX_TEMPLATE,
         text={
             "base_url": BASE_URL,
+            "year": year,
+            "min_year": MIN_YEAR,
+            "max_year": MAX_YEAR,
             "max_event_lines": MAX_EVENT_LINES,
             "max_events_per_day": MAX_EVENTS_PER_DAY,
         },
@@ -684,12 +699,12 @@ async def home():
     See SEO_IMPROVEMENTS.md for complete documentation.
     """
 
-    return render_home_page()
+    return render_home_page(default_year(today_utc()))
 
 
 @app.post("/generate")
 async def generate_calendar(
-    year: int = Form(2026),
+    year: int | None = Form(None),
     title: str = Form(""),
     style: str = Form(DEFAULT_STYLE),
     paper: str = Form("A1"),
@@ -710,7 +725,7 @@ async def generate_calendar(
 
     try:
         # Validate inputs
-        year = validate_year(year)
+        year = validate_year(default_year(today_utc()) if year is None else year)
         title = sanitize_title(title)
         style = validate_style(style)
         paper = validate_paper(paper)
