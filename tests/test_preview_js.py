@@ -460,3 +460,43 @@ def test_strip_removes_exactly_pythons_whitespace():
     assert result["stripped"] == python
     assert result["sample"] == "a b"
     assert result["blank"] == ""
+
+
+# --- custom fonts: which file draws each slot of the preview -------------------
+
+STYLE_FACES = {"regular": "ygc-PT_Sans-Web-Regular", "bold": "ygc-PT_Sans-Web-Bold",
+               "title": "ygc-PT_Sans-Web-Bold"}
+BLANK = {"value": "", "family": ""}
+
+
+def test_effective_faces_without_overrides_are_the_style_faces():
+    overrides = {"regular": BLANK, "bold": BLANK, "title": BLANK}
+    assert call("effectiveFaces", STYLE_FACES, overrides) == STYLE_FACES
+    assert call("effectiveFaces", STYLE_FACES, {}) == STYLE_FACES
+
+
+def test_an_override_with_a_family_replaces_that_slot_only():
+    overrides = {"regular": {"value": "SourceSerif4-Regular", "family": "ygc-SourceSerif4-Regular"},
+                 "bold": BLANK, "title": BLANK}
+    assert call("effectiveFaces", STYLE_FACES, overrides) == dict(
+        STYLE_FACES, regular="ygc-SourceSerif4-Regular")
+    overrides = {"title": {"value": "Oswald-Bold", "family": "ygc-Oswald-Bold"}}
+    assert call("effectiveFaces", STYLE_FACES, overrides) == dict(STYLE_FACES, title="ygc-Oswald-Bold")
+
+
+def test_an_override_without_a_family_keeps_the_style_face_and_has_no_preview():
+    overrides = {"regular": BLANK, "bold": {"value": "Dropped-Bold", "family": ""}, "title": BLANK}
+    assert call("effectiveFaces", STYLE_FACES, overrides) == STYLE_FACES
+    assert call("unpreviewedSlots", overrides) == ["bold"]
+    assert call("unpreviewedSlots", {"regular": BLANK, "bold": BLANK, "title": BLANK}) == []
+    assert call("unpreviewedSlots", {"title": {"value": "Oswald-Bold",
+                                               "family": "ygc-Oswald-Bold"}}) == []
+
+
+def test_page_applies_the_font_overrides_as_custom_properties_and_reloads_widths():
+    source = PREVIEW_JS.read_text(encoding="utf-8")
+    page = source[source.index("function initPage()"):]
+    assert 'setProperty("--face-" + slot' in page
+    assert 'removeProperty("--face-" + slot' in page
+    assert "document.fonts.load(" in page
+    assert "No preview" not in source  # the note's text lives in the template

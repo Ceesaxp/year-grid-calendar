@@ -153,24 +153,27 @@ ${paper_choices}
 
                     <details class="advanced">
                         <summary>Advanced: Custom fonts</summary>
-                        <p class="hint">Replace a face of the chosen style in the PDF. The preview keeps the style’s faces.</p>
+                        <p class="hint">Replace a face of the chosen style. The preview and the PDF both use it.</p>
                         <div class="field">
                             <label for="font">Regular font</label>
                             <select id="font" name="font">
                                 ${regular_options}
                             </select>
+                            <p class="hint font-note" id="font-note" hidden>No preview for this font; the PDF will use it.</p>
                         </div>
                         <div class="field">
                             <label for="bold_font">Bold font</label>
                             <select id="bold_font" name="bold_font">
                                 ${bold_options}
                             </select>
+                            <p class="hint font-note" id="bold_font-note" hidden>No preview for this font; the PDF will use it.</p>
                         </div>
                         <div class="field">
                             <label for="title_font">Title font</label>
                             <select id="title_font" name="title_font">
                                 ${title_options}
                             </select>
+                            <p class="hint font-note" id="title_font-note" hidden>No preview for this font; the PDF will use it.</p>
                         </div>
                     </details>
 

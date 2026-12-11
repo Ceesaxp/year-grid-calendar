@@ -314,6 +314,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
 .advanced summary { cursor: pointer; }
 .advanced[open] summary { color: var(--ink); margin-bottom: 0.5rem; }
 .advanced .hint { margin: 0 0 0.75rem; }
+.advanced .font-note { margin: 0.25rem 0 0; }
 .advanced .field { margin-bottom: 0.75rem; }
 .advanced .field > label { font-weight: 400; color: var(--ink); margin-bottom: 0.25rem; }
 .advanced select { padding: 0.4rem 0.5rem; font-size: 0.9375rem; }

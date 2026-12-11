@@ -609,6 +609,20 @@ def test_font_options_carry_the_family_of_a_bundled_woff2_only(monkeypatch):
     assert "data-family" not in web_app.STYLE_DEFAULT_OPTION
 
 
+def test_custom_fonts_hint_says_the_preview_uses_them(page):
+    details = re.search(r'<details class="advanced">.*?</details>', page, re.S)[0]
+    assert ('<p class="hint">Replace a face of the chosen style. '
+            "The preview and the PDF both use it.</p>") in details
+    assert "The preview keeps" not in page
+
+
+def test_each_custom_font_select_has_a_hidden_no_preview_note(page):
+    details = re.search(r'<details class="advanced">.*?</details>', page, re.S)[0]
+    for name in ("font", "bold_font", "title_font"):
+        assert (f'<p class="hint font-note" id="{name}-note" hidden>'
+                "No preview for this font; the PDF will use it.</p>") in details
+
+
 def test_font_options_escape_name_and_family(monkeypatch):
     monkeypatch.setattr(web_app, "ALL_FONTS", ['A"&x'])
     monkeypatch.setattr(web_app, "WEB_FONT_FAMILIES", {'A"&x': 'ygc-A"&x'})
