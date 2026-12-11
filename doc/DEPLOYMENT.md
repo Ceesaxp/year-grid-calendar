@@ -135,13 +135,14 @@ year-grid-calendar/
 │   ├── build_webfonts.py     # Build step: WOFF2 subsets of the TTFs
 │   ├── Dockerfile            # Debian-slim image (same build as Dockerfile.do)
 │   └── static/               # Icons, manifest, app.js, og-image.png;
-│                             # fonts/*.woff2 are built into the image
+│                             # fonts/*.woff2 and og-image-<year>.png
+│                             # are built into the image
 ├── fonts/
 │   ├── download_fonts.sh     # Font download + SHA-256 verification
 │   └── SHA256SUMS            # Expected hashes of the installed TTFs
 ├── scripts/
 │   ├── deploy-do.sh          # Build and push to Docker Hub
-│   ├── make_og_image.py      # Regenerate web/static/og-image.png
+│   ├── make_og_image.py      # Social preview images (run by the image build)
 │   └── deploy.sh             # Local docker-compose deployment
 ├── Dockerfile.do             # Production Dockerfile (Alpine)
 ├── docker-compose.yml        # Docker orchestration
@@ -358,11 +359,18 @@ For high traffic, increase container replicas behind a load balancer.
 ### SEO Verification (if applicable)
 
 The page title, description and social tags name the year the form offers
-(next year from 1 October). `web/static/og-image.png` shows a fixed year, so
-it must be regenerated after 1 October each year, when the default year moves
-on. Run
-`uv run --with pymupdf python scripts/make_og_image.py`
-(fonts from `fonts/` or `$YGC_FONTS_DIR`) and commit the new image.
+(next year from 1 October). Every image build runs `scripts/make_og_image.py`
+in its `ogimage` stage and ships `og-image-<year>.png` for the default year at
+build time and for the year after. The page's `og:image` and `twitter:image`
+point at the file for its current default year, checked on each request, so
+they move on by themselves when 1 October passes. If that file is missing,
+they fall back to the committed `web/static/og-image.png`, which shows a fixed
+year. A deploy at least once a year keeps the images current. The years come
+from the build's clock: `deploy-do.sh` builds with `--no-cache`, and a new
+`APP_BUILD_DATE` re-runs the step in a cached build.
+
+- [ ] The social image is this year's:
+  `curl -s https://yourdomain.com/ | grep og:image` names `og-image-<year>.png`
 
 - [ ] Submit sitemap to Google Search Console
 - [ ] Test social media previews (Facebook Debugger)

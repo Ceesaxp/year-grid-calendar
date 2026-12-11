@@ -15,14 +15,15 @@ year-grid-calendar/
 │   ├── templates/                # Page templates (string.Template)
 │   │   └── index.html            # Home page: the maker and the help sections
 │   ├── build_webfonts.py         # Build step: WOFF2 subsets of the TTFs
-│   ├── static/                   # Icons, manifest, og-image.png and:
+│   ├── static/                   # Icons, manifest, og-image.png (fallback) and:
 │   │   ├── site.css              # The page's styles, @font-face and the sheet
 │   │   ├── preview.js            # Live sheet preview; mirrors calendar_core
 │   │   ├── app.js                # Download: posts the form, saves the PDF
+│   │   ├── og-image-<year>.png   # Built social images (gitignored; made in Docker)
 │   │   └── fonts/                # Built *.woff2 (gitignored; made in Docker)
 │   └── Dockerfile                # Container definition for web service
 │
-├── scripts/make_og_image.py      # One-off: renders web/static/og-image.png
+├── scripts/make_og_image.py      # Build step: renders the social preview images
 │
 ├── main.py                       # CLI entry point
 ├── events.txt                    # Example events file
