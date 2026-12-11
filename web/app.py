@@ -269,7 +269,11 @@ class RateLimitMiddleware:
                 {"detail": "Too many requests. Please wait a minute before "
                            "generating another calendar."},
                 status_code=429,
-                headers={"Retry-After": str(rate_limiter.retry_after(key, now))},
+                # As with the 413: close rather than read the unread body.
+                headers={
+                    "Retry-After": str(rate_limiter.retry_after(key, now)),
+                    "Connection": "close",
+                },
             )
             await response(scope, receive, send)
             return

@@ -128,6 +128,18 @@ def test_should_answer_429_with_retry_after_detail_and_security_headers(
     assert_security_headers(response)
 
 
+def test_should_close_the_connection_after_429_so_the_body_is_not_read(
+    client, monkeypatch
+):
+    monkeypatch.setattr(
+        web_app, "rate_limiter", web_app.SlidingWindowLimiter(max_requests=1, window=60)
+    )
+    assert generate(client).status_code == 200
+    response = generate(client)
+    assert response.status_code == 429
+    assert response.headers["connection"] == "close"
+
+
 def test_should_not_rate_limit_other_paths(client, monkeypatch):
     monkeypatch.setattr(
         web_app, "rate_limiter", web_app.SlidingWindowLimiter(max_requests=1, window=60)
