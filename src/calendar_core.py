@@ -662,9 +662,9 @@ def wrap_event(
     Only the first MAX_EVENT_LENGTH characters are considered. If text does
     not fit (or was cut by that cap), the last line ends with an ellipsis via
     fit_text. Each word is measured once and line widths are summed, and a
-    word wider than a line is split by binary search, the broken part ending
-    in a hyphen ("Международ-" / "ный"), so the cost is
-    O(MAX_EVENT_LENGTH * log MAX_EVENT_LENGTH) whatever len(text) is.
+    word wider than a line is split by binary search (see _break_word), so
+    the cost is O(MAX_EVENT_LENGTH * log MAX_EVENT_LENGTH) whatever
+    len(text) is.
     """
 
     def width(s: str) -> float:
@@ -675,16 +675,15 @@ def wrap_event(
     space = width(" ")
     lines: list[str] = []
     line, line_width = "", 0.0
-    hyphenated = False  # the last line ends in a word broken by a hyphen
+    broken = None  # the head of the word the last line breaks, if it does
     i = 0
     while i < len(words) and len(lines) < max_lines:
         word = words[i]
         word_width = width(word)
         if not line and word_width > max_width:  # split an over-long word
-            head = _longest_fitting_prefix(word, width, max_width)
-            lines.append(head + HYPHEN)
-            words[i] = word[len(head):]
-            hyphenated = True
+            broken, drawn = _break_word(word, width, max_width)
+            lines.append(drawn)
+            words[i] = word[len(broken):]
         elif not line:
             line, line_width = word, word_width
             i += 1
@@ -693,15 +692,15 @@ def wrap_event(
             i += 1
         else:
             lines.append(line)
-            line, hyphenated = "", False
+            line, broken = "", None
     if line:  # words ran out with lines to spare
         lines.append(line)
-        hyphenated = False
+        broken = None
 
     rest = " ".join(words[i:])
     if lines and rest:  # the next word does not fit, so fit_text truncates
-        if hyphenated:  # continue the broken word, without hyphen or space
-            joined = lines[-1].removesuffix(HYPHEN) + rest
+        if broken is not None:  # continue the broken word, without added hyphen or space
+            joined = broken + rest
         else:
             joined = f"{lines[-1]} {rest}"
         lines[-1] = fit_text(joined, font, size, max_width)
@@ -713,16 +712,42 @@ def wrap_event(
     return lines
 
 
-def _longest_fitting_prefix(word: str, width, max_width: float) -> str:
-    """Longest prefix of word (at least one character) that fits with a hyphen."""
-    lo, hi = 1, len(word)
+BREAK_AFTER = "-/"  # a word wider than a line breaks after these first
+MIN_FRAGMENT = 2  # characters of a broken word left on either side
+
+
+def _break_word(word: str, width, max_width: float) -> tuple[str, str]:
+    """Split a word wider than a line: (head, the head as drawn).
+
+    Breaks after the last hyphen or slash that fits, adding nothing;
+    otherwise after the longest prefix that fits with a hyphen drawn after
+    it, except a digit-only prefix, drawn without one. Each side keeps at
+    least MIN_FRAGMENT characters; on a line too narrow for that, the head is
+    the longest prefix fitting with a hyphen, at least one character.
+    """
+    fits = _longest_prefix(word, len(word), lambda p: width(p) <= max_width)
+    last = min(fits, len(word) - MIN_FRAGMENT)
+    for end in range(last, MIN_FRAGMENT - 1, -1):
+        if word[end - 1] in BREAK_AFTER:
+            return word[:end], word[:end]
+    hyphened = _longest_prefix(word, fits, lambda p: width(p + HYPHEN) <= max_width)
+    end = min(hyphened, len(word) - MIN_FRAGMENT)
+    if end < MIN_FRAGMENT:
+        end = hyphened
+    head = word[:end]
+    return head, head if head.isdecimal() else head + HYPHEN
+
+
+def _longest_prefix(word: str, hi: int, fits) -> int:
+    """Length of the longest prefix of word, from 1 to hi, that fits (1 if none)."""
+    lo = 1
     while lo < hi:
         mid = (lo + hi + 1) // 2
-        if width(word[:mid] + HYPHEN) <= max_width:
+        if fits(word[:mid]):
             lo = mid
         else:
             hi = mid - 1
-    return word[:lo]
+    return lo
 
 
 def event_labels(day_events: list[DayEvent], first_in_row: bool) -> list[tuple[str, bool]]:

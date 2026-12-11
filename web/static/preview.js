@@ -218,19 +218,46 @@
     return pyRstrip(capped.slice(0, lo).join("")) + ELLIPSIS;
   }
 
-  function longestFittingPrefix(word, maxWidth, measure) {
-    const cs = chars(word);
-    let lo = 1, hi = cs.length;
+  // Length of the longest prefix of cs (code points), from 1 to hi, that
+  // fits (1 if none).
+  function longestPrefix(cs, hi, fits) {
+    let lo = 1;
     while (lo < hi) {
       const mid = Math.floor((lo + hi + 1) / 2);
-      if (measure(cs.slice(0, mid).join("") + HYPHEN) <= maxWidth) lo = mid;
+      if (fits(cs.slice(0, mid).join(""))) lo = mid;
       else hi = mid - 1;
     }
-    return cs.slice(0, lo).join("");
+    return lo;
+  }
+
+  const BREAK_AFTER = "-/";
+  const MIN_FRAGMENT = 2;
+  const DIGITS_ONLY = /^\p{Nd}+$/u; // Python's str.isdecimal()
+
+  // calendar_core._break_word: split a word wider than a line into
+  // [head, the head as drawn]. After the last hyphen or slash that fits;
+  // else the longest prefix fitting with a hyphen drawn (none after digits
+  // only). Each side keeps MIN_FRAGMENT characters unless the line is too
+  // narrow, when the head is the longest prefix fitting with a hyphen.
+  function breakWord(word, maxWidth, measure) {
+    const cs = chars(word);
+    const fits = longestPrefix(cs, cs.length, (p) => measure(p) <= maxWidth);
+    const last = Math.min(fits, cs.length - MIN_FRAGMENT);
+    for (let end = last; end >= MIN_FRAGMENT; end--) {
+      if (BREAK_AFTER.includes(cs[end - 1])) {
+        const head = cs.slice(0, end).join("");
+        return [head, head];
+      }
+    }
+    const hyphened = longestPrefix(cs, fits, (p) => measure(p + HYPHEN) <= maxWidth);
+    let end = Math.min(hyphened, cs.length - MIN_FRAGMENT);
+    if (end < MIN_FRAGMENT) end = hyphened;
+    const head = cs.slice(0, end).join("");
+    return [head, DIGITS_ONLY.test(head) ? head : head + HYPHEN];
   }
 
   // Greedy wrap on spaces into at most maxLines lines of maxWidth; an
-  // over-long word breaks with a hyphen; text that does not fit ends in "…".
+  // over-long word breaks (breakWord); text that does not fit ends in "…".
   function wrapEvent(text, maxWidth, measure, maxLines) {
     if (maxLines === undefined) maxLines = EVENT_MAX_LINES;
     const all = chars(text);
@@ -238,32 +265,32 @@
     const words = pySplit(capped);
     const space = measure(" ");
     const lines = [];
-    let line = "", lineWidth = 0, hyphenated = false, i = 0;
+    // broken: the head of the word the last line breaks, if it does
+    let line = "", lineWidth = 0, broken = null, i = 0;
     while (i < words.length && lines.length < maxLines) {
       const word = words[i];
       const wordWidth = measure(word);
       if (!line && wordWidth > maxWidth) {
-        const head = longestFittingPrefix(word, maxWidth, measure);
-        lines.push(head + HYPHEN);
+        const [head, drawn] = breakWord(word, maxWidth, measure);
+        lines.push(drawn);
         words[i] = word.slice(head.length);
-        hyphenated = true;
+        broken = head;
       } else if (!line) {
         line = word; lineWidth = wordWidth; i++;
       } else if (lineWidth + space + wordWidth <= maxWidth) {
         line = line + " " + word; lineWidth += space + wordWidth; i++;
       } else {
         lines.push(line);
-        line = ""; hyphenated = false;
+        line = ""; broken = null;
       }
     }
-    if (line) { lines.push(line); hyphenated = false; }
+    if (line) { lines.push(line); broken = null; }
 
     const rest = words.slice(i).join(" ");
     if (lines.length && rest) {
-      const lastLine = lines[lines.length - 1];
-      const joined = hyphenated
-        ? (lastLine.endsWith(HYPHEN) ? lastLine.slice(0, -1) : lastLine) + rest
-        : lastLine + " " + rest;
+      const joined = broken !== null
+        ? broken + rest
+        : lines[lines.length - 1] + " " + rest;
       lines[lines.length - 1] = fitText(joined, maxWidth, measure);
     } else if (lines.length && chars(capped).length < all.length) {
       let last = lines[lines.length - 1] + ELLIPSIS;
