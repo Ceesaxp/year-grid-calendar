@@ -206,9 +206,14 @@ def test_default_fonts_are_standard_helvetica():
 # --- fonts -------------------------------------------------------------------
 
 REPO_FONTS = Path(__file__).resolve().parent.parent / "fonts"
+# Every file the bundled print styles use (see fonts/SHA256SUMS).
 NEEDED_TTFS = [
+    "PT_Sans-Web-Regular", "PT_Sans-Web-Bold", "PT_Sans-Web-Italic",
+    "IBMPlexSansCondensed-Regular", "IBMPlexSansCondensed-Bold",
+    "IBMPlexSansCondensed-Italic", "Oswald-Bold",
+    "SourceSerif4-Regular", "SourceSerif4-Bold", "SourceSerif4-It", "Prata-Regular",
+    "IBMPlexSans-Regular", "IBMPlexSans-Bold", "IBMPlexSans-Italic", "Unbounded-Black",
     "NotoSans-Regular", "NotoSans-Bold", "NotoSans-Italic",
-    "Montserrat-Regular", "Montserrat-Bold", "Montserrat-Italic",
 ]
 
 
@@ -314,26 +319,26 @@ def test_setup_fonts_returns_independent_fontsets_without_global_state(
     ttf_fonts, register_spy
 ):
     noto = setup_fonts(font="NotoSans-Regular", bold_font="NotoSans-Bold")
-    mont = setup_fonts(
-        font="Montserrat-Regular", bold_font="Montserrat-Bold", title_font="NotoSans-Bold"
+    pt = setup_fonts(
+        font="PT_Sans-Web-Regular", bold_font="PT_Sans-Web-Bold", title_font="NotoSans-Bold"
     )
     again = setup_fonts(font="NotoSans-Regular", bold_font="NotoSans-Bold")
 
     assert noto == FontSet(
         "NotoSans-Regular", "NotoSans-Bold", "NotoSans-Italic", "NotoSans-Bold"
     )
-    assert mont == FontSet(
-        "Montserrat-Regular", "Montserrat-Bold", "Montserrat-Italic", "NotoSans-Bold"
+    assert pt == FontSet(
+        "PT_Sans-Web-Regular", "PT_Sans-Web-Bold", "PT_Sans-Web-Italic", "NotoSans-Bold"
     )
     assert again == noto
-    # Six distinct TTFs (Noto R/B/I, Montserrat R/B/I), each registered once.
+    # Six distinct TTFs (Noto R/B/I, PT Sans R/B/I), each registered once.
     assert sorted(register_spy) == sorted(set(register_spy))
     assert len(register_spy) == 6
 
 
 def test_concurrent_renders_with_different_fonts_do_not_interfere(ttf_fonts):
     noto = setup_fonts(font="NotoSans-Regular", bold_font="NotoSans-Bold")
-    mont = setup_fonts(font="Montserrat-Regular", bold_font="Montserrat-Bold")
+    pt = setup_fonts(font="PT_Sans-Web-Regular", bold_font="PT_Sans-Web-Bold")
 
     def render(fonts):
         buf = io.BytesIO()
@@ -341,10 +346,10 @@ def test_concurrent_renders_with_different_fonts_do_not_interfere(ttf_fonts):
         return buf.getvalue()
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(render, [noto, mont] * 4))
+        results = list(pool.map(render, [noto, pt] * 4))
 
     for i, pdf in enumerate(results):
-        mine, other = (b"NotoSans", b"Montserrat") if i % 2 == 0 else (b"Montserrat", b"NotoSans")
+        mine, other = (b"NotoSans", b"PTSans") if i % 2 == 0 else (b"PTSans", b"NotoSans")
         assert mine in pdf
         assert other not in pdf
 
