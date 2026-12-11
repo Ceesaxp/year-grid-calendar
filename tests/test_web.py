@@ -270,6 +270,15 @@ def test_home_page_offers_style_and_paper_with_fonts_tucked_in_details(client):
         assert first[1] == "" and "selected" in first[2]
 
 
+def test_home_page_form_has_an_events_textarea_next_to_the_file_input(client):
+    html = client.get("/").text
+    form = re.search(r'<form id="calendarForm".*?</form>', html, re.S)[0]
+    textarea = re.search(r'<textarea id="events_text" name="events_text"[^>]*>', form)
+    assert textarea
+    assert form.index('name="events_text"') < form.index('name="events_file"')
+    assert "10-24jul" in form  # the help shows the range form
+
+
 @pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
 def test_should_not_expose_api_docs(client, path):
     response = client.get(path)

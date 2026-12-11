@@ -95,7 +95,8 @@ def parse_args():
         "--events",
         type=str,
         default=None,
-        help="Events file path (format: DDMMM  Event description)",
+        help="Events file path (lines: DDMMM, DDMMM-DDMMM or DD-DDMMM, then the "
+        "event description)",
     )
     parser.add_argument(
         "-o",

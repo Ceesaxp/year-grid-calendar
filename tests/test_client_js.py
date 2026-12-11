@@ -23,6 +23,7 @@ let submitHandler;
 const el = (extra) => Object.assign({ disabled: false }, extra);
 const form = el({ addEventListener: (ev, fn) => { submitHandler = fn; } });
 const anchor = el({ click() { anchor.clicked = true; } });
+const sent = { formDataSource: null, formData: null, body: null };
 const sandbox = {
   document: {
     getElementById: (id) => (id === 'calendarForm' ? form : el({})),
@@ -31,9 +32,12 @@ const sandbox = {
     body: { appendChild() {}, removeChild() {} },
   },
   window: { URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} } },
-  FormData: class { get(key) { return { year: '2031', paper: 'A3' }[key]; } },
+  FormData: class {
+    constructor(source) { sent.formDataSource = source; sent.formData = this; }
+    get(key) { return { year: '2031', paper: 'A3' }[key]; }
+  },
   alert: (m) => alerts.push(m),
-  fetch: async () => ({
+  fetch: async (url, opts) => (sent.body = opts.body, {
     ok: scenario.status < 400,
     status: scenario.status,
     statusText: scenario.statusText || '',
@@ -45,7 +49,9 @@ const sandbox = {
 vm.runInNewContext(fs.readFileSync(appJs, 'utf8'), sandbox);
 submitHandler({ preventDefault() {} }).then(() => {
   console.log(JSON.stringify({ alerts, download: anchor.download || null,
-                               clicked: !!anchor.clicked, loading: classes.has('loading') }));
+                               clicked: !!anchor.clicked, loading: classes.has('loading'),
+                               sentWholeForm: sent.formDataSource === form
+                                 && sent.body === sent.formData }));
 });
 """
 
@@ -64,7 +70,7 @@ def run_client(scenario: dict) -> dict:
 def test_should_download_pdf_named_for_year_and_paper_on_success():
     result = run_client({"status": 200})
     assert result == {"alerts": [], "download": "calendar_2031_A3.pdf",
-                      "clicked": True, "loading": False}
+                      "clicked": True, "loading": False, "sentWholeForm": True}
 
 
 def test_should_show_server_detail_on_json_error():

@@ -9,7 +9,7 @@ Available as both a **CLI tool** for local use and a **web service** for online 
 - **A1, A2 or A3 Landscape**: Drawn once at A1 and scaled, so smaller sheets stay crisp vector output
 - **31-Column Grid**: Consistent layout with February 29 always included (empty for non-leap years)
 - **Print Styles**: Five curated font combinations (see [Print Styles](#print-styles)), with optional custom font overrides
-- **Event Support**: Load events from a simple text file; events wrap over up to 3 lines and event days get an accent bar
+- **Event Support**: Load events from a simple text file (or type them in the web form): several events per day, and date ranges drawn as one continuous band; event days get an accent bar
 - **Weekend Highlighting**: Weekend dates in bold print-safe red
 - **Month Markers**: Vertical 3-letter month names with a strong rule where each month starts
 - **Note Space**: Writing lines (default), dots or nothing in every day cell; optional ISO week numbers
@@ -136,19 +136,24 @@ Create a plain text file with one event per line:
 # Format: DDMMM  Event description (flexible whitespace)
 
 01jan  New Year
+01jan  Brunch with the family
 14feb  Valentine's Day
-31oct  Halloween
+10jul-24jul  Vacation
+28-30sep  Conference
 25dec  Christmas
 ```
 
 ### Format Rules:
 
 - **Date Format**: `DDMMM` where DD is day (01-31) and MMM is month (Jan, feb, MAR, etc.)
+- **Date Ranges**: `DDMMM-DDMMM` marks every day from the first date to the second, e.g. `10jul-24jul` or `28jan-03feb`; the short form `DD-DDMMM` stays within one month, e.g. `10-24jul`. The start must not be after the end, and a range cannot cross into the next year (`28dec-03jan` is skipped; write two lines instead). 29 Feb inside a range counts only in leap years
+- **Several Events per Day**: Repeat a date (or overlap ranges) and the events are kept in file order
 - **Case Insensitive**: Month names can be uppercase, lowercase, or mixed
 - **Separator**: One or more spaces/tabs between date and event description
 - **Comments**: Lines starting with `#` are ignored
 - **Blank Lines**: Ignored
-- **Event Display**: Events appear upright below the date, wrapped over up to 3 lines and cut with "…" if longer
+- **Limits**: Up to 1000 event lines are read (comments and blank lines don't count; later lines are skipped), each day keeps at most 10 events (later ones are dropped), and each description is cut to 200 characters. In the web form, typed events and the uploaded file are each capped at 1 MB and are read as one list, typed events first, under the same limits
+- **Event Display**: Each day shows up to 3 lines of event text below the date. Every event starts on a new line and wraps into the lines left, cut with "…" if longer; if some events don't fit, the last line reads "+N more" in grey. A range shows its description on its first day, and again in grey where its band starts a new grid row; the other days of the range only get the accent bar, so their writing lines stay free
 
 ### Example Events File:
 
@@ -216,7 +221,7 @@ The calendar generator is also available as a web service with a beautiful UI.
 
 - **Interactive Form**: Easy-to-use web interface
 - **Real-time Generation**: Generate calendars on-demand
-- **File Upload**: Upload events files directly
+- **Events**: Type events into the form, upload an events file, or both
 - **Instant Download**: PDF downloads immediately after generation
 - **Mobile Friendly**: Responsive design works on all devices
 
@@ -248,7 +253,7 @@ Full deployment instructions available in [DEPLOYMENT.md](DEPLOYMENT.md).
 ### Day Cell Layout
 Each day cell contains:
 1. **Date Line**: Day number (bold red on weekends) followed by the weekday name, e.g. "17 Sat"
-2. **Event**: Up to 3 lines below the date; long words break with a hyphen, overflow ends with "…"; event days get an accent bar along the top
+2. **Events**: Up to 3 lines below the date, each event on a new line; long words break with a hyphen, overflow ends with "…", and events that don't fit become "+N more"; event days get an accent bar along the top, which joins into one band across a date range
 3. **Notes**: Three writing lines (or dots, or nothing) at fixed heights in the lower part of the cell
 4. **Week Number**: Optional ISO week ("W12") at the bottom right of Mondays
 
@@ -289,7 +294,9 @@ MIT License - Feel free to use and modify for personal or commercial projects.
 - Check font filename spelling and capitalization
 
 **Events not showing:**
-- Verify events file format (DDMMM  Description)
+- Verify events file format (`DDMMM  Description`, or a range `DDMMM-DDMMM  Description`)
+- Ranges that run backwards or across New Year are skipped
+- Only the first 1000 event lines and 10 events per day are kept
 - Check for correct month abbreviations (jan, feb, mar, etc.)
 - Ensure dates are valid (01-31)
 

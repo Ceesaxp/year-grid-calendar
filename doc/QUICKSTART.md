@@ -133,13 +133,20 @@ Create `events.txt` (UTF-8 encoding):
 ```
 # Comments start with #
 01jan  New Year
+01jan  Brunch
 14feb  Valentine's Day
 21jan  Андрей
+10jul-24jul  Vacation
+28-30sep  Conference
 25dec  Christmas
 ```
 
-Format: `DDMMM<space><space>Event description`
+Format: `DDMMM<space><space>Event description`, or a range `DDMMM-DDMMM` (short
+form `DD-DDMMM` within one month). Repeat a date for several events on one day.
+Ranges cannot run backwards or across New Year. At most 1000 event lines are
+read and 10 events kept per day; descriptions are cut to 200 characters.
 Supports Unicode characters (Cyrillic, emoji, etc.)
+See [README.md](../README.md#events-file-format) for the full rules.
 
 ## 🔍 Troubleshooting
 

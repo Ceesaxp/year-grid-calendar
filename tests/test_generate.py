@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 import web.app as web_app
 from conftest import assert_security_headers
-from calendar_core import FontSet
+from calendar_core import DayEvent, FontSet
 
 FORM = {"year": "2026", "title": "", "font": "Helvetica",
         "bold_font": "Helvetica-Bold", "title_font": "Helvetica-Bold"}
@@ -61,7 +61,7 @@ def test_should_pass_parsed_events_and_render_options_to_renderer(client, captur
     assert response.status_code == 200
     assert response.content == b"%PDF-fake"
     (call,) = captured
-    assert call["events"] == {(1, 1): "New Year", (5, 9): "Победа"}
+    assert call["events"] == {(1, 1): [DayEvent("New Year")], (5, 9): [DayEvent("Победа")]}
     assert call["title"] == "Family"
     assert isinstance(call["options"].fonts, FontSet)
 
@@ -79,6 +79,86 @@ def test_should_reject_events_file_over_one_megabyte(client, captured):
     assert response.status_code == 400
     assert "too large" in response.json()["detail"]
     assert captured == []
+
+
+# --- events typed on the page ------------------------------------------------
+
+
+def test_should_parse_events_typed_in_the_form_with_crlf_line_ends(client, captured):
+    typed = "01jan  New Year\r\n10-12jul  Trip\r\n"
+    response = client.post("/generate", data={**FORM, "events_text": typed})
+    assert response.status_code == 200
+    (call,) = captured
+    assert call["events"][(1, 1)] == [DayEvent("New Year")]
+    assert [e.pos for d in (10, 11, 12) for e in call["events"][(7, d)]] == [
+        "start", "mid", "end"]
+
+
+def test_should_merge_typed_events_before_file_events(client, captured):
+    response = client.post("/generate", data={**FORM, "events_text": "01jan  Typed\n"},
+                           files=upload(b"01jan  From file\n"))
+    assert response.status_code == 200
+    assert captured[0]["events"] == {(1, 1): [DayEvent("Typed"), DayEvent("From file")]}
+
+
+def test_typed_and_file_events_share_one_per_day_cap(client, captured):
+    typed = "".join(f"05may  t{i}\n" for i in range(6))
+    in_file = "".join(f"05may  f{i}\n" for i in range(6)).encode()
+    response = client.post("/generate", data={**FORM, "events_text": typed},
+                           files=upload(in_file))
+    assert response.status_code == 200
+    texts = [e.text for e in captured[0]["events"][(5, 5)]]
+    assert texts == [f"t{i}" for i in range(6)] + [f"f{i}" for i in range(4)]
+    assert captured[0]["events"].dropped == {(5, 5): 2}
+
+
+@pytest.mark.parametrize("multipart", [False, True])
+def test_should_reject_typed_events_over_the_size_cap_in_utf8_bytes(
+    client, captured, monkeypatch, multipart
+):
+    monkeypatch.setattr(web_app, "MAX_FILE_SIZE", 10)
+    typed = "Привет"  # 6 characters, 12 bytes
+    files = upload(b"") if multipart else None
+    response = client.post("/generate", data={**FORM, "events_text": typed}, files=files)
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Events text too large (max 0KB)"
+    assert captured == []
+
+
+def test_typed_events_just_over_a_megabyte_are_refused_before_rendering(client, captured):
+    typed = "a" * (web_app.MAX_FILE_SIZE + 1)
+    # Multipart, as browsers send it: Starlette's 1 MB part limit answers first.
+    response = client.post("/generate", data={**FORM, "events_text": typed},
+                           files=upload(b""))
+    assert response.status_code == 400
+    # URL-encoded: the handler's own check answers.
+    response = client.post("/generate", data={**FORM, "events_text": typed})
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Events text too large (max 1024KB)"
+    assert captured == []
+
+
+def test_parse_failure_answers_400_naming_events_not_just_the_file(
+    client, captured, monkeypatch
+):
+    def broken_parser(text, year):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(web_app, "parse_events_text", broken_parser)
+    response = client.post("/generate", data={**FORM, "events_text": "01jan  x\n"})
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Failed to process events"
+    assert captured == []
+
+
+def test_should_not_log_typed_event_contents(client, caplog):
+    caplog.set_level(logging.DEBUG)
+    typed = "01jan  SECRET-TYPED-GRAULT\nbad SECRET-TYPED-GARPLY\n"
+    response = client.post("/generate", data={**FORM, "events_text": typed})
+    assert response.status_code == 200
+    logged = caplog.text + "".join(r.getMessage() for r in caplog.records)
+    assert "SECRET-TYPED" not in logged
+    assert "events=1" in logged
 
 
 def test_should_render_off_the_event_loop(client, monkeypatch):

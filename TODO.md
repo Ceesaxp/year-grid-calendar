@@ -74,9 +74,9 @@ Follow-ups: `test_live_server.py::test_should_close_connection_after_streamed_41
 
 ### PR 2: events format
 
-- [ ] Several events per day (today a later line silently overwrites)
-- [ ] Events typed on the page: `/generate` accepts an `events_text` field as well as the `.txt` upload (same parser, same size limit)
-- [ ] Date ranges, e.g. `10jul-24jul  Vacation`, drawn as a band
+- [x] Several events per day (today a later line silently overwrites)
+- [x] Events typed on the page: `/generate` accepts an `events_text` field as well as the `.txt` upload (same parser, same size limit)
+- [x] Date ranges, e.g. `10jul-24jul  Vacation`, drawn as a band
 - [ ] Maybe: categories with colours (`#family`) and a legend
 - [ ] Maybe: extra date formats (`2027-03-08`, `08.03`)
 - [ ] Later / lowest priority: `.ics` import

@@ -18,6 +18,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 import calendar_core
 from calendar_core import (
     DEFAULT_FONTS,
+    DayEvent,
     FontSet,
     RenderOptions,
     create_calendar_pdf,
@@ -35,17 +36,17 @@ from calendar_core import (
 
 def test_should_parse_events_text_into_month_day_dict():
     text = "01jan  New Year\n# comment\n\n15MAR Ides\n"
-    assert parse_events_text(text, 2026) == {(1, 1): "New Year", (3, 15): "Ides"}
+    assert parse_events_text(text, 2026) == {(1, 1): [DayEvent("New Year")], (3, 15): [DayEvent("Ides")]}
 
 
 def test_should_cap_event_text_at_max_event_length():
     events = parse_events_text("01jan " + "z" * 5000, 2026)
     assert calendar_core.MAX_EVENT_LENGTH == 200
-    assert events[(1, 1)] == "z" * 200
+    assert events[(1, 1)] == [DayEvent("z" * 200)]
 
 
 def test_should_accept_feb_29_in_any_year():
-    assert parse_events_text("29feb  Leap", 2026) == {(2, 29): "Leap"}
+    assert parse_events_text("29feb  Leap", 2026) == {(2, 29): [DayEvent("Leap")]}
 
 
 def test_should_reject_impossible_dates():
@@ -55,18 +56,131 @@ def test_should_reject_impossible_dates():
 
 def test_should_accept_last_day_of_each_month():
     text = "31jan a\n30apr b\n31dec c\n"
-    assert parse_events_text(text, 2026) == {(1, 31): "a", (4, 30): "b", (12, 31): "c"}
+    assert parse_events_text(text, 2026) == {(1, 31): [DayEvent("a")], (4, 30): [DayEvent("b")],
+                                              (12, 31): [DayEvent("c")]}
 
 
 def test_should_skip_comments_and_blank_lines():
     text = "\n   \n# 01jan not an event\n  # indented comment\n02jan  Real\n"
-    assert parse_events_text(text, 2026) == {(1, 2): "Real"}
+    assert parse_events_text(text, 2026) == {(1, 2): [DayEvent("Real")]}
+
+
+def test_should_keep_several_events_on_one_day_in_file_order():
+    text = "01jan  New Year\n02jan  Other\n01JAN  Brunch\n01jan  Walk\n"
+    assert parse_events_text(text, 2026)[(1, 1)] == [
+        DayEvent("New Year"), DayEvent("Brunch"), DayEvent("Walk")]
+
+
+def test_should_keep_at_most_max_events_per_day_dropping_later_ones():
+    text = "".join(f"05may  e{i}\n" for i in range(25))
+    assert calendar_core.MAX_EVENTS_PER_DAY == 10
+    events = parse_events_text(text, 2026)
+    assert events[(5, 5)] == [DayEvent(f"e{i}") for i in range(10)]
+    assert events.dropped == {(5, 5): 15}
+
+
+def test_should_count_range_days_dropped_by_the_per_day_cap():
+    events = parse_events_text("10jan  s\n" * 10 + "10jan-12jan  R\n", 2026)
+    assert events.dropped == {(1, 10): 1}
+
+
+# --- date ranges -------------------------------------------------------------
+
+
+def range_positions(events, text):
+    """(month, day) -> pos for every day carrying an event with this text."""
+    return {md: e.pos for md, day in events.items() for e in day if e.text == text}
+
+
+def test_should_mark_every_day_of_a_range_start_mid_and_end():
+    events = parse_events_text("10jul-24jul  Vacation\n", 2026)
+    assert range_positions(events, "Vacation") == {
+        (7, 10): "start", **{(7, d): "mid" for d in range(11, 24)}, (7, 24): "end"}
+    ids = {e.range_id for day in events.values() for e in day}
+    assert len(ids) == 1 and None not in ids
+
+
+def test_should_accept_short_range_form_within_one_month():
+    assert (parse_events_text("10-24jul  Vacation\n", 2026)
+            == parse_events_text("10jul-24jul  Vacation\n", 2026))
+
+
+def test_should_run_a_range_across_a_month_boundary():
+    events = parse_events_text("30jan-02FEB  Trip\n", 2026)
+    assert range_positions(events, "Trip") == {
+        (1, 30): "start", (1, 31): "mid", (2, 1): "mid", (2, 2): "end"}
+
+
+def test_should_give_each_range_its_own_id():
+    events = parse_events_text("01-03mar  A\n02-04mar  B\n", 2026)
+    assert events[(3, 2)][0].range_id != events[(3, 2)][1].range_id
+
+
+def test_should_treat_a_one_day_range_as_a_single_event():
+    assert parse_events_text("05may-05may  Once\n", 2026) == {(5, 5): [DayEvent("Once")]}
+
+
+def test_should_append_range_days_after_earlier_events_on_those_days():
+    events = parse_events_text("11jul  Dentist\n10-12jul  Trip\n", 2026)
+    assert [e.text for e in events[(7, 11)]] == ["Dentist", "Trip"]
+
+
+def test_range_starts_on_its_first_kept_day_when_its_start_day_is_full():
+    text = "10jan  s\n" * 10 + "10jan-12jan  R\n"
+    events = parse_events_text(text, 2026)
+    assert [e.text for e in events[(1, 10)]] == ["s"] * 10
+    assert range_positions(events, "R") == {(1, 11): "start", (1, 12): "end"}
+
+
+def test_should_skip_and_count_reversed_year_wrapping_and_invalid_ranges(caplog):
+    caplog.set_level(logging.DEBUG, logger="calendar_core")
+    text = "24jul-10jul  Back\n28dec-03jan  Wrap\n10apr-31apr  Bad\n10-24xyz  Bad\n"
+    assert parse_events_text(text, 2026) == {}
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert warnings == ["Events: 4 lines skipped"]
+
+
+def test_should_include_feb_29_in_a_range_only_in_leap_years():
+    common = parse_events_text("27feb-02mar  Ski\n", 2026)
+    assert (2, 29) not in common
+    assert range_positions(common, "Ski") == {
+        (2, 27): "start", (2, 28): "mid", (3, 1): "mid", (3, 2): "end"}
+    assert range_positions(parse_events_text("27feb-02mar  Ski\n", 2028), "Ski")[(2, 29)] == "mid"
+
+
+def test_should_start_a_range_from_feb_29_on_march_1_in_common_years():
+    events = parse_events_text("29feb-02mar  Ski\n", 2026)
+    assert range_positions(events, "Ski") == {(3, 1): "start", (3, 2): "end"}
+
+
+def test_should_parse_at_most_max_event_lines_and_count_the_rest_as_skipped(caplog):
+    caplog.set_level(logging.DEBUG, logger="calendar_core")
+    lines = [f"{1 + i % 28:02d}{calendar_core.MONTH_ABBR[i // 28 % 12]}  e{i}"
+             for i in range(1005)]
+    text = "\n".join(["# comment", ""] + lines[:500] + ["# more", ""] + lines[500:])
+    events = parse_events_text(text, 2026)
+    assert calendar_core.MAX_EVENT_LINES == 1000
+    texts = {e.text for day in events.values() for e in day}
+    assert texts == {f"e{i}" for i in range(1000)}
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert warnings == ["Events: 5 lines skipped"]
+
+
+def test_should_parse_a_megabyte_of_ranges_quickly_within_the_caps():
+    line = "01jan-31dec  Whole year\n"
+    text = line * (1024 * 1024 // len(line))
+    started = time.perf_counter()
+    events = parse_events_text(text, 2028)
+    elapsed = time.perf_counter() - started
+    assert elapsed < 1.0, f"took {elapsed:.2f}s"
+    assert len(events) == 366
+    assert all(len(day) == calendar_core.MAX_EVENTS_PER_DAY for day in events.values())
 
 
 def test_should_parse_events_file_via_text_parser(tmp_path):
     path = tmp_path / "events.txt"
     path.write_text("25dec  Christmas\n", encoding="utf-8")
-    assert parse_events_file(str(path), 2026) == {(12, 25): "Christmas"}
+    assert parse_events_file(str(path), 2026) == {(12, 25): [DayEvent("Christmas")]}
 
 
 def test_should_return_empty_dict_for_missing_or_none_events_path(tmp_path):
@@ -121,7 +235,7 @@ def test_should_not_warn_when_all_lines_parse(caplog):
 
 def test_should_not_print_or_log_title_when_rendering(caplog, capsys):
     caplog.set_level(logging.DEBUG)
-    create_calendar_pdf(io.BytesIO(), 2026, SECRET, {(1, 1): SECRET})
+    create_calendar_pdf(io.BytesIO(), 2026, SECRET, {(1, 1): [DayEvent(SECRET)]})
     out, err = capsys.readouterr()
     assert SECRET not in out + err
     for record in caplog.records:
@@ -158,7 +272,7 @@ def test_fit_text_returns_empty_when_even_ellipsis_does_not_fit():
 
 
 def test_should_render_million_char_event_quickly():
-    events = {(1, 1): "x" * 1_000_000, (6, 15): "y" * 1_000_000}
+    events = {(1, 1): [DayEvent("x" * 1_000_000)], (6, 15): [DayEvent("y" * 1_000_000)]}
     start = time.perf_counter()
     create_calendar_pdf(io.BytesIO(), 2026, "2026", events)
     assert time.perf_counter() - start < 5.0  # generous; O(n^2) took hours
@@ -183,14 +297,14 @@ def test_fit_text_never_returns_more_than_max_event_length_chars():
 
 def test_should_write_valid_pdf_to_bytesio_with_default_fonts():
     buf = io.BytesIO()
-    create_calendar_pdf(buf, 2026, "2026", {(1, 1): "New Year"})
+    create_calendar_pdf(buf, 2026, "2026", {(1, 1): [DayEvent("New Year")]})
     assert buf.getvalue().startswith(b"%PDF")
 
 
 def test_should_write_valid_pdf_with_explicit_fontset():
     fonts = FontSet("Courier", "Courier-Bold", "Times-Bold")
     buf = io.BytesIO()
-    create_calendar_pdf(buf, 2024, "Leap", {(2, 29): "Leap day"},
+    create_calendar_pdf(buf, 2024, "Leap", {(2, 29): [DayEvent("Leap day")]},
                         options=RenderOptions(fonts=fonts))
     assert buf.getvalue().startswith(b"%PDF")
 
@@ -337,7 +451,7 @@ def test_concurrent_renders_with_different_fonts_do_not_interfere(ttf_fonts):
 
     def render(fonts):
         buf = io.BytesIO()
-        create_calendar_pdf(buf, 2026, "T", {(1, 1): "event"},
+        create_calendar_pdf(buf, 2026, "T", {(1, 1): [DayEvent("event")]},
                             options=RenderOptions(fonts=fonts))
         return buf.getvalue()
 
@@ -358,7 +472,7 @@ ACCENTED = [chr(c) for c in range(0x1E00, 0x1F00)]
 def _accented_events():
     cells = [(m, d) for m in range(1, 13) for d in range(1, 29, 2)]
     return {
-        md: "".join(ACCENTED[(i * 12) % len(ACCENTED):][:12])
+        md: [DayEvent("".join(ACCENTED[(i * 12) % len(ACCENTED):][:12]))]
         for i, md in enumerate(cells)
     }
 
@@ -499,7 +613,7 @@ def test_each_style_renders_embedding_its_own_fonts_with_cyrillic_glyphs(ttf_fon
         assert missing == [], f"{face} lacks {missing}"
 
     buf = io.BytesIO()
-    create_calendar_pdf(buf, 2027, "Семья 2027", {(3, 8): CYRILLIC_EVENT},
+    create_calendar_pdf(buf, 2027, "Семья 2027", {(3, 8): [DayEvent(CYRILLIC_EVENT)]},
                         options=RenderOptions(fonts=fonts))
     embedded = _embedded_base_fonts(buf.getvalue())
     expected = {_postscript_name(f) for f in (fonts.regular, fonts.bold, fonts.title)}

@@ -37,7 +37,7 @@ year-grid-calendar/
 - `find_font()` - Search for fonts in system directories
 - `register_font()` - Register fonts with ReportLab
 - `setup_fonts()` - Configure font set for generation
-- `parse_events_file()` - Parse events from text file
+- `parse_events_text()` / `parse_events_file()` - Parse events (single days and ranges) into per-day lists of `DayEvent`
 - `generate_calendar_cells()` - Create calendar cell data
 - `draw_cell()` - Render individual cell
 - `create_calendar_pdf()` - Generate final PDF

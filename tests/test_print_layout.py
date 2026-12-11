@@ -6,7 +6,7 @@ import pytest
 from reportlab.pdfgen import canvas as rl_canvas
 
 import calendar_core
-from calendar_core import RenderOptions, create_calendar_pdf
+from calendar_core import DayEvent, RenderOptions, create_calendar_pdf
 
 
 @pytest.fixture
@@ -171,14 +171,14 @@ def test_weekend_weekday_name_is_graphite_not_red(drawn):
 
 
 def test_event_days_get_a_full_width_bar_along_the_cell_top(drawn):
-    render(events={(3, 5): "a", (6, 7): "b"})
+    render(events={(3, 5): [DayEvent("a")], (6, 7): [DayEvent("b")]})
     bars = [a for a in drawn.get("rect", [])
             if a[3] == pytest.approx(calendar_core.EVENT_BAR)]
     assert calendar_core.EVENT_BAR == pytest.approx(0.8 * calendar_core.mm)
     assert len(bars) == 2
     assert all(w == pytest.approx(calendar_core.CELL_WIDTH) for _, _, w, _ in bars)
     # The bar's top edge is the cell's top edge.
-    cells = calendar_core.generate_calendar_cells(2027, {(3, 5): "a"})
+    cells = calendar_core.generate_calendar_cells(2027, {(3, 5): [DayEvent("a")]})
     index = next(i for i, c in enumerate(cells) if c[0] == "day" and c[2].month == 3
                  and c[2].day == 5 and not c[3])
     x, y = calendar_core._cell_origin(index)
@@ -219,7 +219,7 @@ def test_notes_lines_draw_three_hairlines_per_free_day(drawn):
 
 
 def test_event_days_keep_their_note_marks_at_the_fixed_rows(drawn):
-    render(notes="lines", events={(3, 10): "Dentist"})  # a 1-line event
+    render(notes="lines", events={(3, 10): [DayEvent("Dentist")]})  # a 1-line event
     note_calls = drawn["lines"][:-2]
     assert len(note_calls) == day_cell_count()
     assert all(len(segments) == 3 for (segments,) in note_calls)
@@ -232,7 +232,7 @@ def test_three_line_event_keeps_all_three_note_rows_at_a1(drawn):
     lines = calendar_core.wrap_event(LONG_EVENT, "Helvetica", calendar_core.EVENT_SIZE,
                                      calendar_core.CELL_WIDTH - 2 * calendar_core.PADDING)
     assert len(lines) == 3
-    render(notes="lines", events={(3, 10): LONG_EVENT})
+    render(notes="lines", events={(3, 10): [DayEvent(LONG_EVENT)]})
     counts = [len(segments) for (segments,) in drawn["lines"][:-2]]
     assert counts == [3] * day_cell_count()
 
@@ -241,7 +241,8 @@ def draw_one_day(event):
     from datetime import date
 
     c = rl_canvas.Canvas(io.BytesIO())
-    calendar_core._draw_day(c, 0, 0, 10, date(2027, 3, 10), False, event,
+    calendar_core._draw_day(c, 0, 0, 10, date(2027, 3, 10), False,
+                            [DayEvent(event)] if event else [],
                             RenderOptions(notes="lines"))
 
 
@@ -435,6 +436,167 @@ def test_wrap_cost_is_bounded_whatever_the_input(measured, text):
     cap = calendar_core.MAX_EVENT_LENGTH
     assert measured["calls"] <= 2 * cap
     assert measured["chars"] <= 20 * cap
+
+
+# --- several events in one day -----------------------------------------------
+
+CELL_TEXT_WIDTH = calendar_core.CELL_WIDTH - 2 * calendar_core.PADDING
+
+
+def lay_out(*labels):
+    """event_lines for (text, muted) labels in a day cell at A1, Helvetica 8."""
+    return calendar_core.event_lines(list(labels), FONT, SIZE, CELL_TEXT_WIDTH)
+
+
+def test_each_event_starts_on_a_new_line():
+    assert lay_out(("Dentist", False), ("Gym", False)) == [
+        ("Dentist", False), ("Gym", False)]
+
+
+def test_three_one_line_events_fill_the_budget_without_a_more_line():
+    assert [t for t, _ in lay_out(("a", False), ("b", False), ("c", False))] == ["a", "b", "c"]
+
+
+def test_events_that_do_not_fit_become_a_muted_more_line():
+    labels = [(f"Event {i}", False) for i in range(5)]
+    assert lay_out(*labels) == [("Event 0", False), ("Event 1", False), ("+3 more", True)]
+
+
+def test_a_long_first_event_is_cut_to_leave_room_for_the_more_line():
+    lines = lay_out((LONG_EVENT, False), ("Gym", False))
+    assert len(lines) == 3
+    assert lines[1][0].endswith("…")
+    assert lines[2] == ("+1 more", True)
+
+
+def test_a_later_event_wraps_in_what_is_left_of_the_budget():
+    lines = lay_out(("Dentist", False), (LONG_EVENT, False))
+    assert lines[0] == ("Dentist", False)
+    assert len(lines) == 3
+    assert lines[2][0].endswith("…")
+    assert not any(t.startswith("+") for t, _ in lines)
+
+
+def test_more_line_counts_events_hidden_before_layout():
+    labels = [(f"Event {i}", False) for i in range(10)]
+    lines = calendar_core.event_lines(labels, FONT, SIZE, CELL_TEXT_WIDTH, hidden=5)
+    assert lines == [("Event 0", False), ("Event 1", False), ("+13 more", True)]
+
+
+def test_more_line_appears_for_hidden_events_even_if_the_rest_fit():
+    lines = calendar_core.event_lines([("a", False)], FONT, SIZE, CELL_TEXT_WIDTH, hidden=2)
+    assert lines == [("a", False), ("+2 more", True)]
+
+
+def test_day_over_the_per_day_cap_counts_dropped_events_in_more_line(drawn):
+    text = "".join(f"10mar  Event {i}\n" for i in range(15))
+    render(events=calendar_core.parse_events_text(text, 2027))
+    assert [a[2] for a in drawn["drawString"] if a[2].startswith("+")] == ["+13 more"]
+
+
+def test_each_line_keeps_its_event_muted_flag():
+    assert lay_out(("a", True), ("b", False)) == [("a", True), ("b", False)]
+
+
+def test_day_with_two_events_draws_both(drawn):
+    render(events={(3, 10): [DayEvent("Dentist"), DayEvent("Gym")]})
+    texts = [a[2] for a in drawn["drawString"]]
+    assert "Dentist" in texts and "Gym" in texts
+
+
+def test_more_line_is_graphite_on_this_year_and_light_grey_on_next_year(drawn):
+    five = [DayEvent(f"Event {i}") for i in range(5)]
+    render(events={(1, 10): five})  # 10 Jan 2027 and grey 10 Jan 2028
+    colours = [colour for text, colour in drawn["_fill"] if text == "+3 more"]
+    assert colours == [calendar_core.GRAPHITE, calendar_core.LIGHT_GREY]
+
+
+def test_only_one_bar_per_day_whatever_its_event_count(drawn):
+    render(events={(3, 10): [DayEvent(f"Event {i}") for i in range(5)]})
+    bars = [a for a in drawn.get("rect", []) if a[3] == pytest.approx(calendar_core.EVENT_BAR)]
+    assert len(bars) == 1
+
+
+# --- date ranges -------------------------------------------------------------
+
+
+def test_first_day_indices_are_the_first_day_cell_of_each_row():
+    cells = calendar_core.generate_calendar_cells(2027, {})
+    firsts = calendar_core.first_day_indices(cells)
+    assert len(firsts) == calendar_core.ROWS
+    assert 31 in firsts and cells[31][2].day == 31  # 31 Jan in column 0
+    assert 63 in firsts and cells[62][1] == "MAR"   # 1 Mar, behind MAR in column 0
+    assert all(cells[i][0] == "day" and i % calendar_core.COLS <= 1 for i in firsts)
+
+
+def test_range_label_shows_on_its_start_day_and_repeats_muted_at_a_row_start():
+    trip = calendar_core.DayEvent("Trip", 1, "start")
+    gym = DayEvent("Gym")
+    assert calendar_core.event_labels([gym, trip], first_in_row=False) == [
+        ("Gym", False), ("Trip", False)]
+    for pos in ("mid", "end"):
+        cont = calendar_core.DayEvent("Trip", 1, pos)
+        assert calendar_core.event_labels([cont, gym], first_in_row=False) == [("Gym", False)]
+        assert calendar_core.event_labels([cont, gym], first_in_row=True) == [
+            ("Trip", True), ("Gym", False)]
+
+
+def range_events(text, year=2027):
+    return calendar_core.parse_events_text(text, year)
+
+
+def drawn_texts(drawn, text):
+    """(x, y, fill) of every drawString of text."""
+    xys = [(a[0], a[1]) for a in drawn["drawString"] if a[2] == text]
+    fills = [f for t, f in drawn["_fill"] if t == text]
+    return [(x, y, f) for (x, y), f in zip(xys, fills)]
+
+
+def day_origin(month, day, year=2027):
+    cells = calendar_core.generate_calendar_cells(year, {})
+    index = next(i for i, c in enumerate(cells) if c[0] == "day" and not c[3]
+                 and (c[2].month, c[2].day) == (month, day))
+    return calendar_core._cell_origin(index)
+
+
+def test_range_in_one_row_draws_one_label_and_an_unbroken_bar(drawn):
+    render(events=range_events("10-24jul  Vacation\n"))
+    labels = drawn_texts(drawn, "Vacation")
+    assert len(labels) == 1
+    x, _ = day_origin(7, 10)
+    assert labels[0][0] == pytest.approx(x + calendar_core.PADDING)
+    assert labels[0][2] == calendar_core.TEXT
+    bars = sorted(a for a in drawn["rect"] if a[3] == pytest.approx(calendar_core.EVENT_BAR))
+    assert len(bars) == 15
+    for left, right in zip(bars, bars[1:]):
+        assert right[0] == pytest.approx(left[0] + left[2])  # flush, no gap
+        assert right[1] == pytest.approx(left[1])
+
+
+def test_range_wrapping_to_a_new_row_repeats_its_label_in_graphite(drawn):
+    render(events=range_events("28jan-03feb  Ski trip\n"))
+    labels = drawn_texts(drawn, "Ski trip")
+    starts = [day_origin(1, 28), day_origin(1, 31)]  # 31 Jan is in column 0
+    assert [(x, f) for x, _, f in labels] == [
+        (pytest.approx(starts[0][0] + calendar_core.PADDING), calendar_core.TEXT),
+        (pytest.approx(starts[1][0] + calendar_core.PADDING), calendar_core.GRAPHITE)]
+
+
+def test_range_continuing_behind_the_mar_marker_repeats_its_label(drawn):
+    render(events=range_events("26feb-03mar  Ski trip\n"))
+    labels = drawn_texts(drawn, "Ski trip")
+    x, _ = day_origin(3, 1)
+    assert len(labels) == 2
+    assert labels[1][0] == pytest.approx(x + calendar_core.PADDING)
+    assert labels[1][2] == calendar_core.GRAPHITE
+
+
+def test_middle_range_days_keep_all_note_rows_and_show_no_more_line(drawn):
+    busy_mid_day = "15jul  Dentist\n15jul  Gym\n15jul  Swim\n"
+    render(notes="lines", events=range_events("10-24jul  Vacation\n" + busy_mid_day))
+    assert not [a for a in drawn["drawString"] if a[2].startswith("+")]
+    counts = [len(segments) for (segments,) in drawn["lines"][:-2]]
+    assert counts == [3] * day_cell_count()
 
 
 # --- title -------------------------------------------------------------------

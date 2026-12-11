@@ -35,7 +35,10 @@ logger = logging.getLogger(__name__)
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from calendar_core import (
+    MAX_EVENT_LINES,
+    MAX_EVENTS_PER_DAY,
     PAPER_SIZES,
+    Events,
     RenderOptions,
     create_calendar_pdf,
     parse_events_text,
@@ -526,6 +529,15 @@ def validate_events_file(file: UploadFile) -> None:
     # File size will be checked during read
 
 
+def validate_events_text(text: str) -> None:
+    """Refuse events typed in the form whose UTF-8 size exceeds MAX_FILE_SIZE."""
+    if len(text.encode("utf-8")) > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Events text too large (max {MAX_FILE_SIZE // 1024}KB)",
+        )
+
+
 STYLE_DEFAULT_OPTION = '<option value="" selected>Style default</option>'
 
 
@@ -714,6 +726,7 @@ async def home():
             input[type="number"],
             input[type="text"],
             input[type="file"],
+            textarea,
             select {{
                 width: 100%;
                 padding: 12px;
@@ -722,7 +735,11 @@ async def home():
                 font-size: 1em;
                 transition: border-color 0.3s;
             }}
-            input:focus, select:focus {{
+            textarea {{
+                font-family: monospace;
+                resize: vertical;
+            }}
+            input:focus, select:focus, textarea:focus {{
                 outline: none;
                 border-color: #667eea;
             }}
@@ -860,6 +877,11 @@ async def home():
                 </details>
 
                 <div class="form-group">
+                    <label for="events_text">Events (optional)</label>
+                    <textarea id="events_text" name="events_text" rows="5" placeholder="01jan  New Year&#10;10-24jul  Vacation"></textarea>
+                </div>
+
+                <div class="form-group">
                     <label for="events_file">Events File (optional)</label>
                     <input type="file" id="events_file" name="events_file" accept=".txt">
                 </div>
@@ -868,9 +890,9 @@ async def home():
                 <div class="spinner"></div>
 
                 <div class="info">
-                    <strong>Events file format:</strong><br>
-                    <code>01jan  New Year<br>14feb  Valentine's Day</code><br>
-                    <small>Format: DDMMM followed by spaces and event description. Supports Unicode (Cyrillic, etc.)</small>
+                    <strong>Events format</strong> (typed above, in a file, or both):<br>
+                    <code>01jan  New Year<br>01jan  Brunch<br>10jul-24jul  Vacation<br>28-30sep  Conference</code><br>
+                    <small>One event per line: DDMMM, or a range DDMMM-DDMMM or DD-DDMMM, then spaces and the description. Several events per day are fine. Up to {MAX_EVENT_LINES} lines and {MAX_EVENTS_PER_DAY} events per day. Supports Unicode (Cyrillic, etc.)</small>
                 </div>
             </form>
             </main>
@@ -895,12 +917,14 @@ async def generate_calendar(
     font: str = Form(""),
     bold_font: str = Form(""),
     title_font: str = Form(""),
+    events_text: str = Form(""),
     events_file: UploadFile = File(None),
 ):
     """Generate calendar PDF with the provided parameters.
 
     font, bold_font and title_font are optional custom overrides of the
-    style's faces; blank means "use the style's face".
+    style's faces; blank means "use the style's face". Events typed in
+    events_text come first, then those in events_file, under shared caps.
     """
 
     try:
@@ -915,6 +939,7 @@ async def generate_calendar(
             title=validate_optional_font(title_font, "title font"),
         )
 
+        validate_events_text(events_text)
         if events_file and events_file.filename:
             validate_events_file(events_file)
     except HTTPException:
@@ -926,9 +951,10 @@ async def generate_calendar(
     # Set title to year if not provided
     calendar_title = title if title else str(year)
 
-    events: dict[tuple[int, int], str] = {}
+    file_text = ""
     if events_file and events_file.filename:
-        events = await read_events(events_file, year)
+        file_text = await read_events_file(events_file)
+    events = parse_events(events_text, file_text, year)
 
     # Operational data only: never the title text or event contents.
     logger.info(
@@ -951,8 +977,8 @@ async def generate_calendar(
     )
 
 
-async def read_events(events_file: UploadFile, year: int) -> dict[tuple[int, int], str]:
-    """Read, size-check and decode an uploaded events file in memory, then parse it."""
+async def read_events_file(events_file: UploadFile) -> str:
+    """Read, size-check and decode an uploaded events file in memory."""
     content = await events_file.read(MAX_FILE_SIZE + 1)
     if len(content) > MAX_FILE_SIZE:
         raise HTTPException(
@@ -960,20 +986,25 @@ async def read_events(events_file: UploadFile, year: int) -> dict[tuple[int, int
             detail=f"Events file too large (max {MAX_FILE_SIZE // 1024}KB)",
         )
     try:
-        text = content.decode("utf-8")
+        return content.decode("utf-8")
     except UnicodeDecodeError:
         raise HTTPException(status_code=400, detail="Events file must be UTF-8 encoded")
+
+
+def parse_events(typed: str, file_text: str, year: int) -> Events:
+    """Parse typed events, then file events, as one text: one set of caps
+    (lines, events per day) covers both, and range ids stay unique."""
     try:
-        return parse_events_text(text, year)
+        return parse_events_text(f"{typed}\n{file_text}", year)
     except Exception as e:
         logger.error("Error processing events file: %s", type(e).__name__)
-        raise HTTPException(status_code=400, detail="Failed to process events file")
+        raise HTTPException(status_code=400, detail="Failed to process events")
 
 
 async def render_with_queue_limit(
     year: int,
     title: str,
-    events: dict[tuple[int, int], str],
+    events: Events,
     style: str,
     paper: str,
     overrides: "FontOverrides",
@@ -1003,7 +1034,7 @@ async def render_with_queue_limit(
 def render_calendar_pdf(
     year: int,
     title: str,
-    events: dict[tuple[int, int], str],
+    events: Events,
     style: str,
     paper: str,
     overrides: "FontOverrides",
