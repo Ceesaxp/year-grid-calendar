@@ -148,6 +148,16 @@ class FontSet:
 DEFAULT_FONTS = FontSet("Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-Bold")
 
 
+@dataclass(frozen=True)
+class RenderOptions:
+    """Everything about how one calendar is drawn, apart from its content."""
+
+    fonts: FontSet = DEFAULT_FONTS
+    paper: str = "A1"
+    notes: str = "dots"
+    week_numbers: bool = False
+
+
 # Page setup - A1 Landscape
 PAGE_WIDTH, PAGE_HEIGHT = A1[1], A1[0]  # Landscape: swap dimensions
 MARGIN = 15.5 * mm
@@ -486,6 +496,7 @@ def create_calendar_pdf(
     title: str,
     events: dict[tuple[int, int], str],
     fonts: FontSet = DEFAULT_FONTS,
+    options: RenderOptions | None = None,
 ) -> None:
     """Create the calendar PDF.
 
@@ -494,8 +505,12 @@ def create_calendar_pdf(
         year: Year to generate calendar for
         title: Title text to display
         events: Dictionary of events by (month, day)
-        fonts: Registered fonts to render with
+        fonts: Registered fonts to render with (ignored when options is given)
+        options: Fonts, paper and layout options; defaults to RenderOptions(fonts)
     """
+    if options is None:
+        options = RenderOptions(fonts=fonts)
+    fonts = options.fonts
     c: canvas.Canvas = canvas.Canvas(output, pagesize=(PAGE_WIDTH, PAGE_HEIGHT))
 
     # Draw title area

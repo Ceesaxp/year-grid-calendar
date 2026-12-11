@@ -17,6 +17,7 @@ import calendar_core
 from calendar_core import (
     DEFAULT_FONTS,
     FontSet,
+    RenderOptions,
     create_calendar_pdf,
     fit_text,
     parse_events_file,
@@ -397,3 +398,23 @@ def test_setup_fonts_with_standard_fonts_returns_fontset():
     assert setup_fonts("Courier", "Courier-Bold", "Times-Bold") == FontSet(
         "Courier", "Courier-Bold", "Courier-Oblique", "Times-Bold"
     )
+
+
+# --- render options ----------------------------------------------------------
+
+
+def test_should_render_with_render_options_carrying_fonts():
+    fonts = FontSet("Courier", "Courier-Bold", "Courier-Oblique", "Times-Bold")
+    buf = io.BytesIO()
+    create_calendar_pdf(buf, 2026, "T", {}, options=RenderOptions(fonts=fonts))
+    pdf = buf.getvalue()
+    assert pdf.startswith(b"%PDF")
+    assert b"Courier" in pdf and b"Times-Bold" in pdf
+
+
+def test_render_options_default_to_standard_fonts_on_a1():
+    options = RenderOptions()
+    assert options.fonts == DEFAULT_FONTS
+    assert options.paper == "A1"
+    assert options.week_numbers is False
+
