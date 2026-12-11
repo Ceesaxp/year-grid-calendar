@@ -24,6 +24,7 @@
   --red: #BF1F26;        /* weekends and events only */
   --pencil: #9A9DA1;     /* next year's cells on the sheet */
   --hair: #B9BBB7;
+  --tile-edge: #7A7D81;  /* 3.2:1 on the wall: an unselected tile's boundary */
   --grid-hair: #9A9A9A;  /* calendar_core HAIRLINE_GREY */
   --note: #C8C8C8;       /* calendar_core NOTE_GREY */
 
@@ -231,10 +232,12 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
 .style-option {
   position: relative;
   display: grid; grid-template-columns: 1fr auto; column-gap: 0.75rem;
-  background: var(--sheet); border: 1px solid transparent; border-radius: 2px;
+  background: var(--sheet); border: 1px solid var(--tile-edge); border-radius: 2px;
   padding: 0.6rem 0.75rem; cursor: pointer;
 }
 .style-option:has(input:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+/* the same where :has() is unsupported: preview.js marks the checked tile */
+.style-option.is-checked { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .style-option:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
 .style-option input { position: absolute; opacity: 0; pointer-events: none; }
 .style-sample { grid-column: 1; font-size: 1.375rem; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

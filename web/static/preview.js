@@ -450,6 +450,9 @@
     function sync() {
       const data = new FormData(form);
       const style = data.get("style") || "clear";
+      document.querySelectorAll(".style-option").forEach((tile) => {
+        tile.classList.toggle("is-checked", tile.dataset.key === style);
+      });
       if (sheet.dataset.style !== style) {
         sheet.dataset.style = style;
         resetMeasure();

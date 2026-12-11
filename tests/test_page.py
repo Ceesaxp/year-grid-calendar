@@ -443,8 +443,38 @@ def site_css():
 
 def css_rules(selector_pattern):
     """Bodies of the rules whose selector list matches selector_pattern."""
-    return [body for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", site_css())
+    css = re.sub(r"/\*.*?\*/", "", site_css(), flags=re.S)
+    return [body for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)
             if re.search(selector_pattern, selectors)]
+
+
+def contrast(a, b):
+    def luminance(hex_colour):
+        channels = [int(hex_colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        r, g, b = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+                   for c in channels]
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    hi, lo = sorted([luminance(a), luminance(b)], reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def css_token(name):
+    return re.search(rf"--{name}:\s*(#[0-9A-Fa-f]{{6}})", site_css())[1]
+
+
+def test_unselected_style_tiles_have_a_3_to_1_edge_against_the_wall():
+    (tile,) = css_rules(r"^\s*\.style-option\s*$")
+    assert "border: 1px solid var(--tile-edge)" in tile
+    assert contrast(css_token("tile-edge"), css_token("wall")) >= 3
+
+
+def test_selected_tile_shows_without_has_support():
+    # A selector list with :has() is dropped whole where :has() is unknown,
+    # so the class fallback needs a rule of its own.
+    (fallback,) = css_rules(r"^\s*\.style-option\.is-checked\s*$")
+    assert "border-color: var(--ink)" in fallback
+    preview = (STATIC / "preview.js").read_text(encoding="utf-8")
+    assert 'classList.toggle("is-checked"' in preview
 
 
 def test_empty_alert_regions_stay_in_the_accessibility_tree(page):
