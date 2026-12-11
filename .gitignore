@@ -28,3 +28,9 @@ test*.*
 
 # Digital Ocean deployment
 .app_id
+
+# Playwright MCP screenshots/snapshots
+.playwright-mcp/
+
+# Mock-up font copies (OFL; fetched by fonts/download_fonts.sh)
+doc/mockups/**/fonts/*.ttf
