@@ -8,6 +8,7 @@ Skipped when Node is not installed.
 """
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -26,16 +27,19 @@ from calendar_core import (
 PREVIEW_JS = Path(__file__).resolve().parent.parent / "web" / "static" / "preview.js"
 
 # Loads preview.js in a context with no DOM and calls YGCPreview[name](...args).
-# A "measure" argument of null becomes the stub metric: one unit per code point.
+# A "measure" argument of "__measure__" becomes the stub metric: one unit per
+# code point; {"__bytes__": [...]} becomes an ArrayBuffer, as FileReader gives.
 HARNESS = r"""
 const fs = require('fs');
 const vm = require('vm');
 const [file, name, args] = [process.argv[1], process.argv[2], JSON.parse(process.argv[3])];
-const sandbox = {};
+const sandbox = { TextDecoder };
 vm.runInNewContext(fs.readFileSync(file, 'utf8'), sandbox);
 const api = sandbox.YGCPreview;
 const measure = (s) => Array.from(s).length;
-const result = api[name](...args.map((a) => (a === '__measure__' ? measure : a)));
+const arg = (a) => (a === '__measure__' ? measure
+  : a && a.__bytes__ ? new Uint8Array(a.__bytes__).buffer : a);
+const result = api[name](...args.map(arg));
 console.log(JSON.stringify(result === undefined ? null : result));
 """
 
@@ -255,6 +259,67 @@ def test_parser_matches_calendar_core(year):
 def test_every_days_lines_match_calendar_core(stub_metric, year):
     expected = python_sheet_lines(PARITY_TEXT, year)
     assert call("sheetLines", year, PARITY_TEXT, WIDTH, MEASURE) == expected
+
+
+# --- the events file ------------------------------------------------------------
+
+
+def as_bytes(data: bytes):
+    return {"__bytes__": list(data)}
+
+
+def test_typed_events_come_before_the_file_events():
+    assert call("mergeEventsText", "01jan  Typed", "02jan  File") == "01jan  Typed\n02jan  File"
+    merged = call("mergeEventsText", "05may  t\n" * 10, "05may  f\n")
+    assert [e["text"] for e in parse(merged)["days"]["5-5"]] == ["t"] * 10
+
+
+def test_should_decode_a_utf8_events_file_keeping_a_bom():
+    data = "﻿01jan  Новый год\n".encode("utf-8")
+    assert call("checkEventsFile", "events.txt", len(data), as_bytes(data)) == {
+        "text": "﻿01jan  Новый год\n"}
+
+
+def test_should_refuse_a_file_over_1_mb_before_reading_it():
+    size = 1024 * 1024 + 1
+    assert call("checkEventsFile", "events.txt", size) == {
+        "error": "That file is larger than 1 MB. Keep events files under 1 MB."}
+    assert call("checkEventsFile", "events.txt", size - 1) == {"text": None}
+
+
+def test_should_refuse_a_file_that_is_not_utf8():
+    data = "01jan  Café".encode("latin-1")
+    assert call("checkEventsFile", "events.txt", len(data), as_bytes(data)) == {
+        "error": "That file is not UTF-8 text. Save it as UTF-8 and try again."}
+
+
+# --- constants shared with Python -----------------------------------------------
+
+
+def js_number(name):
+    source = PREVIEW_JS.read_text(encoding="utf-8")
+    found = re.findall(rf"^\s*const {name} = ([0-9 *]+);", source, re.M)
+    assert len(found) == 1, f"one plain numeric const {name} in preview.js"
+    value = 1
+    for factor in found[0].split("*"):
+        value *= int(factor)
+    return value
+
+
+def test_preview_constants_match_python():
+    from web import app as web_app
+    mm = 72 / 25.4
+    assert js_number("MAX_FILE_BYTES") == web_app.MAX_FILE_SIZE
+    assert js_number("CELL_WIDTH_MM") * mm == pytest.approx(calendar_core.CELL_WIDTH)
+    assert js_number("PADDING_MM") * mm == pytest.approx(calendar_core.PADDING)
+    assert js_number("EVENT_SIZE_PT") == calendar_core.EVENT_SIZE
+    assert js_number("MAX_EVENT_LINES") == calendar_core.MAX_EVENT_LINES
+    assert js_number("MAX_EVENTS_PER_DAY") == calendar_core.MAX_EVENTS_PER_DAY
+    assert js_number("MAX_EVENT_LENGTH") == calendar_core.MAX_EVENT_LENGTH
+    assert js_number("EVENT_MAX_LINES") == calendar_core.EVENT_MAX_LINES
+    source = PREVIEW_JS.read_text(encoding="utf-8")
+    assert ("const LINE_WIDTH_EM = ((CELL_WIDTH_MM - 2 * PADDING_MM) * 72 / 25.4) / "
+            "EVENT_SIZE_PT;") in source
 
 
 # --- linear time on long whitespace runs --------------------------------------

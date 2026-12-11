@@ -14,6 +14,14 @@
   const MAX_EVENTS_PER_DAY = 10;
   const MAX_EVENT_LINES = 1000;
   const EVENT_MAX_LINES = 3;
+  // A day's event text width, in ems of the event size: the cell less its
+  // padding on both sides, in points, over EVENT_SIZE.
+  const CELL_WIDTH_MM = 26;
+  const PADDING_MM = 2;
+  const EVENT_SIZE_PT = 8;
+  const LINE_WIDTH_EM = ((CELL_WIDTH_MM - 2 * PADDING_MM) * 72 / 25.4) / EVENT_SIZE_PT;
+  // web/app.py MAX_FILE_SIZE
+  const MAX_FILE_BYTES = 1024 * 1024;
   const ELLIPSIS = "…";
   const HYPHEN = "-";
   const MONTH_NUMBERS = Object.fromEntries(MONTH_ABBR.map((m, i) => [m.toLowerCase(), i + 1]));
@@ -280,9 +288,34 @@
     return Math.ceil(((t - y0) / 864e5 + 1) / 7);
   }
 
+  // --- the events file --------------------------------------------------------
+
+  // The server parses typed events and the file as one text, typed first.
+  function mergeEventsText(typed, fileText) {
+    return typed + "\n" + fileText;
+  }
+
+  // {error} if the server would refuse the file, else {text}: its contents
+  // decoded as the server does. Without bytes, only the name and size are
+  // checked ({text: null} when they pass), so a file can be refused unread.
+  function checkEventsFile(name, size, bytes) {
+    if (size > MAX_FILE_BYTES) {
+      return { error: "That file is larger than 1 MB. Keep events files under 1 MB." };
+    }
+    if (bytes === undefined) return { text: null };
+    try {
+      // fatal: refuse invalid UTF-8 as the server does; ignoreBOM: keep a
+      // BOM in the text, as the server's decode does.
+      return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) };
+    } catch (e) {
+      return { error: "That file is not UTF-8 text. Save it as UTF-8 and try again." };
+    }
+  }
+
   const api = {
     parseEvents, calendarCells, firstDayIndices, eventLabels,
     wrapEvent, eventLines, sheetLines, isoWeek, pyStrip, WEEKDAYS,
+    mergeEventsText, checkEventsFile,
   };
   if (typeof globalThis === "object" && !globalThis.YGCPreview) {
     globalThis.YGCPreview = Object.freeze(api);
@@ -297,9 +330,6 @@
     const yearInput = $("year"), titleInput = $("title"), eventsInput = $("events_text");
     const weeksInput = $("week_numbers"), fileInput = $("events_file");
     const PAPER = { A1: "A1, 841 × 594 mm.", A2: "A2, 594 × 420 mm.", A3: "A3, 420 × 297 mm." };
-    const MAX_FILE_BYTES = 1024 * 1024; // the server's MAX_FILE_SIZE
-    // Event text width in ems of the event size: (26 mm - 2 x 2 mm) / 8 pt.
-    const LINE_WIDTH_EM = (22 * 72 / 25.4) / 8;
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
     let fileText = "";
 
@@ -354,8 +384,7 @@
 
     function render(animate) {
       const year = currentYear();
-      // The server parses typed events and the file as one text, typed first.
-      const cells = calendarCells(year, parseEvents(eventsInput.value + "\n" + fileText, year));
+      const cells = calendarCells(year, parseEvents(mergeEventsText(eventsInput.value, fileText), year));
       const starts = new Set(firstDayIndices(cells));
       const frag = document.createDocumentFragment();
       cells.forEach((c, i) => {
@@ -421,20 +450,19 @@
       render(false);
     }
     function readFile(file) {
-      if (file.size > MAX_FILE_BYTES) {
-        clearFile("That file is larger than 1 MB. Keep events files under 1 MB.");
+      const unread = checkEventsFile(file.name, file.size);
+      if (unread.error) {
+        clearFile(unread.error);
         return;
       }
       const reader = new FileReader();
       reader.onload = () => {
-        try {
-          // fatal: refuse invalid UTF-8 as the server does; ignoreBOM: keep a
-          // BOM in the text, as the server's decode does.
-          fileText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(reader.result);
-        } catch (e) {
-          clearFile("That file is not UTF-8 text. Save it as UTF-8 and try again.");
+        const checked = checkEventsFile(file.name, file.size, reader.result);
+        if (checked.error) {
+          clearFile(checked.error);
           return;
         }
+        fileText = checked.text;
         $("file-name").textContent = file.name;
         fileStatus.hidden = false;
         fileError.textContent = "";
