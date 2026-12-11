@@ -118,6 +118,13 @@ def test_should_append_range_days_after_earlier_events_on_those_days():
     assert [e.text for e in events[(7, 11)]] == ["Dentist", "Trip"]
 
 
+def test_range_starts_on_its_first_kept_day_when_its_start_day_is_full():
+    text = "10jan  s\n" * 10 + "10jan-12jan  R\n"
+    events = parse_events_text(text, 2026)
+    assert [e.text for e in events[(1, 10)]] == ["s"] * 10
+    assert range_positions(events, "R") == {(1, 11): "start", (1, 12): "end"}
+
+
 def test_should_skip_and_count_reversed_year_wrapping_and_invalid_ranges(caplog):
     caplog.set_level(logging.DEBUG, logger="calendar_core")
     text = "24jul-10jul  Back\n28dec-03jan  Wrap\n10apr-31apr  Bad\n10-24xyz  Bad\n"

@@ -372,10 +372,14 @@ def parse_events_text(text: str, year: int) -> Events:
                 if len(days) > 1:
                     ranges += 1
                 day_events = _day_events(match[5][:MAX_EVENT_LENGTH], len(days), ranges)
+                started = False  # a range whose start day is full starts later
                 for md, event in zip(days, day_events):
                     kept = events.setdefault(md, [])
                     if len(kept) < MAX_EVENTS_PER_DAY:
+                        if not started and event.pos in ("mid", "end"):
+                            event = replace(event, pos="start")
                         kept.append(event)
+                        started = True
                 continue
             logger.debug("Events line %d: invalid date", line_no)
         else:
