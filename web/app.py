@@ -871,6 +871,27 @@ def faq_page_ld(faq: tuple[tuple[str, str], ...]) -> dict:
     }
 
 
+GENERIC_OG_IMAGE = "og-image.png"
+
+
+def og_image_name(year: int) -> str:
+    """The social preview image the image build makes for year."""
+    return f"og-image-{year}.png"
+
+
+def og_image_path(year: int) -> str:
+    """The URL path of the social preview image for year: the image build's
+    og-image-<year>.png when present, else the committed generic one.
+
+    Checked on every call (one stat), so the image follows the default year
+    when 1 October passes without a restart.
+    """
+    name = og_image_name(year)
+    if not (STATIC_DIR / name).is_file():
+        name = GENERIC_OG_IMAGE
+    return f"/static/{name}"
+
+
 def render_home_page(year: int) -> str:
     """The home page HTML, offering a calendar for year."""
     description = PAGE_DESCRIPTION.format(year=year)
@@ -880,6 +901,7 @@ def render_home_page(year: int) -> str:
             "base_url": BASE_URL,
             "page_title": PAGE_TITLE.format(year=year),
             "page_description": description,
+            "og_image_path": og_image_path(year),
             "og_image_alt": OG_IMAGE_ALT.format(year=year),
             "year": year,
             "min_year": MIN_YEAR,
