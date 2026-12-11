@@ -477,6 +477,23 @@ def test_a_later_event_wraps_in_what_is_left_of_the_budget():
     assert not any(t.startswith("+") for t, _ in lines)
 
 
+def test_more_line_counts_events_hidden_before_layout():
+    labels = [(f"Event {i}", False) for i in range(10)]
+    lines = calendar_core.event_lines(labels, FONT, SIZE, CELL_TEXT_WIDTH, hidden=5)
+    assert lines == [("Event 0", False), ("Event 1", False), ("+13 more", True)]
+
+
+def test_more_line_appears_for_hidden_events_even_if_the_rest_fit():
+    lines = calendar_core.event_lines([("a", False)], FONT, SIZE, CELL_TEXT_WIDTH, hidden=2)
+    assert lines == [("a", False), ("+2 more", True)]
+
+
+def test_day_over_the_per_day_cap_counts_dropped_events_in_more_line(drawn):
+    text = "".join(f"10mar  Event {i}\n" for i in range(15))
+    render(events=calendar_core.parse_events_text(text, 2027))
+    assert [a[2] for a in drawn["drawString"] if a[2].startswith("+")] == ["+13 more"]
+
+
 def test_each_line_keeps_its_event_muted_flag():
     assert lay_out(("a", True), ("b", False)) == [("a", True), ("b", False)]
 

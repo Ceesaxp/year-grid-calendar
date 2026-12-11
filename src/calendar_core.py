@@ -255,7 +255,16 @@ class DayEvent:
 
 
 # Events by (month, day), each day's list in file order.
-Events = dict[tuple[int, int], list[DayEvent]]
+EventMap = dict[tuple[int, int], list[DayEvent]]
+
+
+class Events(EventMap):
+    """Parsed events by (month, day), plus how many events each day dropped
+    over MAX_EVENTS_PER_DAY (dropped), so the sheet can still count them."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.dropped: dict[tuple[int, int], int] = {}
 
 
 def get_weekday_name(d: date) -> str:
@@ -348,7 +357,7 @@ def parse_events_text(text: str, year: int) -> Events:
     Returns:
         Dictionary mapping (month, day) tuples to that day's events
     """
-    events: Events = {}
+    events = Events()
     ranges = 0
 
     # Never log line contents: event text is private (see doc/SECURITY.md).
@@ -380,6 +389,8 @@ def parse_events_text(text: str, year: int) -> Events:
                             event = replace(event, pos="start")
                         kept.append(event)
                         started = True
+                    else:
+                        events.dropped[md] = events.dropped.get(md, 0) + 1
                 continue
             logger.debug("Events line %d: invalid date", line_no)
         else:
@@ -391,7 +402,7 @@ def parse_events_text(text: str, year: int) -> Events:
     return events
 
 
-def generate_calendar_cells(year: int, events: Events) -> list[Any]:
+def generate_calendar_cells(year: int, events: EventMap) -> list[Any]:
     """Generate all cells for the specified year calendar + partial next year.
 
     Args:
@@ -562,20 +573,21 @@ def event_labels(day_events: list[DayEvent], first_in_row: bool) -> list[tuple[s
 
 def event_lines(
     labels: list[tuple[str, bool]], font: str, size: float, max_width: float,
-    max_lines: int = EVENT_MAX_LINES,
+    max_lines: int = EVENT_MAX_LINES, hidden: int = 0,
 ) -> list[tuple[str, bool]]:
     """Lay out a day's event labels, (text, muted) in file order, as
     (line, muted) pairs within max_lines.
 
     Each label starts on a new line and wraps (wrap_event) into the lines
-    left. If some labels would get no line at all, the last line becomes a
-    muted "+N more", N counting the labels not shown.
+    left. If some labels would get no line at all, or hidden (events dropped
+    before layout) is not 0, the last line becomes a muted "+N more", N
+    counting the labels not shown plus hidden.
     """
     lines, shown = _fill_lines(labels, font, size, max_width, max_lines)
-    if shown == len(labels):
+    if shown == len(labels) and not hidden:
         return lines
     lines, shown = _fill_lines(labels, font, size, max_width, max_lines - 1)
-    return lines + [(f"+{len(labels) - shown} more", True)]
+    return lines + [(f"+{len(labels) - shown + hidden} more", True)]
 
 
 def _fill_lines(labels, font, size, max_width, max_lines):
@@ -724,7 +736,8 @@ def _draw_year(c, x, y, value, fonts: FontSet) -> None:
 
 
 def _draw_day(c, x, y, value, date_obj, is_gray, day_events: list[DayEvent],
-              options: RenderOptions, first_in_row: bool = False) -> None:
+              options: RenderOptions, first_in_row: bool = False,
+              hidden: int = 0) -> None:
     fonts = options.fonts
     weekend = is_weekend(date_obj)
     if weekend:
@@ -750,7 +763,8 @@ def _draw_day(c, x, y, value, date_obj, is_gray, day_events: list[DayEvent],
         c.setFillColor(WEEKEND_RED if not is_gray else DIMMED_RED)
         c.rect(x, y + CELL_HEIGHT - EVENT_BAR, CELL_WIDTH, EVENT_BAR, stroke=0, fill=1)
         labels = event_labels(day_events, first_in_row)
-        lines = event_lines(labels, fonts.regular, EVENT_SIZE, CELL_WIDTH - 2 * PADDING)
+        lines = event_lines(labels, fonts.regular, EVENT_SIZE, CELL_WIDTH - 2 * PADDING,
+                            hidden=hidden)
         text_color = GRAY_50 if is_gray else TEXT
         muted_color = LIGHT_GREY if is_gray else GRAPHITE
         c.setFont(fonts.regular, EVENT_SIZE)
@@ -791,17 +805,20 @@ def draw_cell(
     day_events: list[DayEvent] | None,
     options: RenderOptions = RenderOptions(),
     first_in_row: bool = False,
+    hidden: int = 0,
 ):
     """Draw a single cell's contents (borders come from draw_grid).
 
     first_in_row: the cell is the first day cell of its grid row.
+    hidden: events of the day dropped at parse time, counted in "+N more".
     """
     if cell_type == "month":
         _draw_month(c, x, y, value, is_gray, options.fonts)
     elif cell_type == "year":
         _draw_year(c, x, y, value, options.fonts)
     elif cell_type == "day":
-        _draw_day(c, x, y, value, date_obj, is_gray, day_events, options, first_in_row)
+        _draw_day(c, x, y, value, date_obj, is_gray, day_events or [], options,
+                  first_in_row, hidden)
     # "empty" (29 Feb in common years) has no content
 
 
@@ -809,7 +826,7 @@ def create_calendar_pdf(
     output: str | BinaryIO,
     year: int,
     title: str,
-    events: Events,
+    events: EventMap,
     options: RenderOptions = RenderOptions(),
 ) -> None:
     """Create the calendar PDF.
@@ -840,11 +857,13 @@ def create_calendar_pdf(
 
     cells = generate_calendar_cells(year, events)
     row_starts = first_day_indices(cells)
+    dropped = events.dropped if isinstance(events, Events) else {}
     for index, cell in enumerate(cells):
         cell_type, value, date_obj, is_gray, day_events = cell
         x, y = _cell_origin(index)
+        hidden = dropped.get((date_obj.month, date_obj.day), 0) if date_obj else 0
         draw_cell(c, x, y, cell_type, value, date_obj, is_gray, day_events, options,
-                  first_in_row=index in row_starts)
+                  first_in_row=index in row_starts, hidden=hidden)
 
     draw_grid(c, cells)
 

@@ -74,7 +74,14 @@ def test_should_keep_several_events_on_one_day_in_file_order():
 def test_should_keep_at_most_max_events_per_day_dropping_later_ones():
     text = "".join(f"05may  e{i}\n" for i in range(25))
     assert calendar_core.MAX_EVENTS_PER_DAY == 10
-    assert parse_events_text(text, 2026)[(5, 5)] == [DayEvent(f"e{i}") for i in range(10)]
+    events = parse_events_text(text, 2026)
+    assert events[(5, 5)] == [DayEvent(f"e{i}") for i in range(10)]
+    assert events.dropped == {(5, 5): 15}
+
+
+def test_should_count_range_days_dropped_by_the_per_day_cap():
+    events = parse_events_text("10jan  s\n" * 10 + "10jan-12jan  R\n", 2026)
+    assert events.dropped == {(1, 10): 1}
 
 
 # --- date ranges -------------------------------------------------------------

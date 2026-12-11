@@ -109,6 +109,7 @@ def test_typed_and_file_events_share_one_per_day_cap(client, captured):
     assert response.status_code == 200
     texts = [e.text for e in captured[0]["events"][(5, 5)]]
     assert texts == [f"t{i}" for i in range(6)] + [f"f{i}" for i in range(4)]
+    assert captured[0]["events"].dropped == {(5, 5): 2}
 
 
 @pytest.mark.parametrize("multipart", [False, True])
