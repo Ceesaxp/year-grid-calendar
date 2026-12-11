@@ -70,16 +70,17 @@ Face-lift plan agreed 2026-12-11. Three PRs, in this order.
 - [x] Optional ISO week numbers
 - [x] Paper sizes: A1 (default), A2, A3 (vector scaling); no A4/Letter
 
-Follow-ups: `test_live_server.py::test_should_close_connection_after_streamed_413` is timing-flaky under load; long words break greedily (no syllable hyphenation).
+- [x] Follow-up: the streamed-413 live-server test no longer flakes (it read too little after a send-side reset)
+- [x] Follow-up: long words break after their own hyphen or slash, else mid-word with a hyphen, two characters a side (no dictionary hyphenation)
 
 ### PR 2: events format
 
 - [x] Several events per day (today a later line silently overwrites)
 - [x] Events typed on the page: `/generate` accepts an `events_text` field as well as the `.txt` upload (same parser, same size limit)
 - [x] Date ranges, e.g. `10jul-24jul  Vacation`, drawn as a band
-- [ ] Maybe: categories with colours (`#family`) and a legend
-- [ ] Maybe: extra date formats (`2027-03-08`, `08.03`)
-- [ ] Later / lowest priority: `.ics` import
+- [ ] Categories with colours (`#family`) and a legend: syntax to confirm
+- [x] `mmmDD` dates (`jan05`) as well as `DDmmm`; other formats stay rejected (ISO is pointless in a one-year sheet, `08.03` / `08/03` are ambiguous)
+- [ ] `.ics` import, only if it stays small: all-day events, spans, yearly repeats, converted into events lines
 - Out of scope: public holidays by country
 
 ### PR 3: site redesign and SEO
@@ -88,6 +89,6 @@ Follow-ups: `test_live_server.py::test_should_close_connection_after_streamed_41
 - [x] Build the approved design (CSP-compatible: JS in static files only)
 - [x] SEO: titles/descriptions that name the year, real content sections (how it works, events format, printing, FAQ + FAQPage JSON-LD)
 - [x] SEO: 1200×630 social image, sitemap lastmod, `HEAD /` support, form default year, year range consistent with server
-- [ ] Maybe: per-year pages (`/2027`) if they carry real content
-- [ ] App icons and `web/static/README.md` still show the old purple 📅 design
-- [ ] Regenerate `web/static/og-image.png` after 1 October each year (`doc/DEPLOYMENT.md`)
+- Out of scope: per-year pages (`/2027`), decided 2026-12-11
+- [x] App icons redrawn as the grid sheet in the site palette
+- [x] Each image build renders `og-image-<year>.png` for this year and the next; the page links the default year's
