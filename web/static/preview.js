@@ -33,11 +33,15 @@
   const WS = "\\t\\n\\v\\f\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
   const IS_WS = new RegExp(`[${WS}]`, "u");
   const SPLIT = new RegExp(`[${WS}]+`, "u");
-  // DDmmm, DDmmm-DDmmm or DD-DDmmm, whitespace, then the event text. Python's
+  // One date or a range of two, whitespace, then the event text. A date token
+  // is DDmmm, mmmDD, or a bare DD (only as the start of DD-DDmmm). Python's
   // \d is any Unicode decimal digit, hence \p{Nd}. Linear: anchored at the
   // start, and "(.+)$" with the s flag always matches the rest at once.
+  const DATE_TOKEN = "(?:\\p{Nd}{2}[a-zA-Z]{3}|[a-zA-Z]{3}\\p{Nd}{2}|\\p{Nd}{2})";
   const EVENT_LINE = new RegExp(
-    `^(\\p{Nd}{2})([a-zA-Z]{3})?(?:-(\\p{Nd}{2})([a-zA-Z]{3}))?[${WS}]+(.+)$`, "su");
+    `^(${DATE_TOKEN}(?:-${DATE_TOKEN})?)[${WS}]+(.+)$`, "su");
+  const DAY_FIRST = /^(\p{Nd}{2})([a-zA-Z]{3})$/u;
+  const MONTH_FIRST = /^([a-zA-Z]{3})(\p{Nd}{2})$/u;
 
   const chars = (s) => Array.from(s); // code points, as Python slices strings
   const isSpaceAt = (s, i) => IS_WS.test(s[i]);
@@ -76,11 +80,32 @@
   }
   const LEAP_YEAR_INDEX = new Map(LEAP_YEAR_DAYS.map(([m, d], i) => [key(m, d), i]));
 
+  // [month name, day digits] of a DDmmm or mmmDD date, else null.
+  function monthDay(token) {
+    let m = DAY_FIRST.exec(token);
+    if (m) return [m[2], m[1]];
+    m = MONTH_FIRST.exec(token);
+    return m ? [m[1], m[2]] : null;
+  }
+
+  // [start, end] of an event line's dates as [month name, day digits], or
+  // null if they don't follow the format: DDmmm or mmmDD, either form at
+  // either end of a range, or DD-DDmmm, which takes the end's month.
+  function lineDates(dates) {
+    const dash = dates.indexOf("-");
+    const first = dash < 0 ? dates : dates.slice(0, dash);
+    const second = dash < 0 ? "" : dates.slice(dash + 1);
+    let start = monthDay(first);
+    if (!second) return start ? [start, start] : null;
+    const end = monthDay(second);
+    if (!start && end && DAY_FIRST.test(second)) start = [end[0], first];
+    return start && end ? [start, end] : null;
+  }
+
   // The days an event line covers, in order, or null if its dates are invalid.
-  function lineDays(match, year) {
-    const [, day1, month1, day2, month2] = match;
-    const start = [MONTH_NUMBERS[(month1 || month2).toLowerCase()], twoDigits(day1)];
-    const end = day2 === undefined ? start : [MONTH_NUMBERS[month2.toLowerCase()], twoDigits(day2)];
+  function lineDays(dates, year) {
+    const [start, end] = dates.map(
+      ([name, day]) => [MONTH_NUMBERS[name.toLowerCase()], twoDigits(day)]);
     const first = LEAP_YEAR_INDEX.get(key(...start));
     const last = LEAP_YEAR_INDEX.get(key(...end));
     if (first === undefined || last === undefined || first > last) return null;
@@ -107,11 +132,12 @@
       if (parsed === MAX_EVENT_LINES) break;
       parsed++;
       const match = EVENT_LINE.exec(line);
-      if (!match || !(match[2] || match[4])) continue;
-      const covered = lineDays(match, year);
+      const dates = match ? lineDates(match[1]) : null;
+      if (!dates) continue;
+      const covered = lineDays(dates, year);
       if (!covered) continue;
       if (covered.length > 1) ranges++;
-      const label = chars(match[5]).slice(0, MAX_EVENT_LENGTH).join("");
+      const label = chars(match[2]).slice(0, MAX_EVENT_LENGTH).join("");
       const events = dayEvents(label, covered.length, ranges);
       let started = false; // a range whose start day is full starts later
       covered.forEach(([m, d], i) => {

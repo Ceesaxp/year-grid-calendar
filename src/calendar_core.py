@@ -449,19 +449,46 @@ _MONTH_NUMBERS = {abbr.lower(): n for n, abbr in enumerate(MONTH_ABBR, start=1)}
 _LEAP_YEAR_DAYS = [(d.month, d.day)
                    for d in (date(2000, 1, 1) + timedelta(n) for n in range(366))]
 _LEAP_YEAR_INDEX = {md: i for i, md in enumerate(_LEAP_YEAR_DAYS)}
-# DDmmm, DDmmm-DDmmm or DD-DDmmm, whitespace, then the event text.
-_EVENT_LINE = re.compile(r"^(\d{2})([a-zA-Z]{3})?(?:-(\d{2})([a-zA-Z]{3}))?\s+(.+)$")
+# A date token: DDmmm, mmmDD, or a bare DD (only as the start of DD-DDmmm).
+_DATE_TOKEN = r"(?:\d{2}[a-zA-Z]{3}|[a-zA-Z]{3}\d{2}|\d{2})"
+# One date or a range of two, whitespace, then the event text.
+_EVENT_LINE = re.compile(rf"^({_DATE_TOKEN}(?:-{_DATE_TOKEN})?)\s+(.+)$")
+_DAY_FIRST = re.compile(r"(\d{2})([a-zA-Z]{3})")
+_MONTH_FIRST = re.compile(r"([a-zA-Z]{3})(\d{2})")
 
 
-def _line_days(match: re.Match, year: int) -> list[tuple[int, int]] | None:
+def _month_day(token: str) -> tuple[str, str] | None:
+    """(month name, day digits) of a DDmmm or mmmDD date, else None."""
+    if match := _DAY_FIRST.fullmatch(token):
+        return match[2], match[1]
+    if match := _MONTH_FIRST.fullmatch(token):
+        return match[1], match[2]
+    return None
+
+
+def _line_dates(dates: str) -> tuple[tuple[str, str], tuple[str, str]] | None:
+    """(start, end) of an event line's dates as (month name, day digits), or
+    None if they don't follow the format: DDmmm or mmmDD, either form at
+    either end of a range, or DD-DDmmm, which takes the end's month.
+    """
+    first, _, second = dates.partition("-")
+    start = _month_day(first)
+    if not second:
+        return (start, start) if start else None
+    end = _month_day(second)
+    if start is None and end and _DAY_FIRST.fullmatch(second):
+        start = (end[0], first)
+    return (start, end) if start and end else None
+
+
+def _line_days(dates: tuple[tuple[str, str], tuple[str, str]],
+               year: int) -> list[tuple[int, int]] | None:
     """The days an event line covers, in order, or None if its dates are invalid.
 
     A range runs start to end within one year; reversed ranges are invalid.
     29 Feb inside a range is kept only in leap years.
     """
-    day1, month1, day2, month2, _ = match.groups()
-    start = (_MONTH_NUMBERS.get((month1 or month2).lower()), int(day1))
-    end = start if day2 is None else (_MONTH_NUMBERS.get(month2.lower()), int(day2))
+    start, end = ((_MONTH_NUMBERS.get(name.lower()), int(day)) for name, day in dates)
     if not all(m and is_valid_month_day(m, d) for m, d in (start, end)):
         return None
     first, last = _LEAP_YEAR_INDEX[start], _LEAP_YEAR_INDEX[end]
@@ -486,7 +513,8 @@ def parse_events_text(text: str, year: int) -> Events:
     """Parse events text and return dictionary of events by (month, day).
 
     Lines are "DDmmm  text" for one day, or "DDmmm-DDmmm  text" (short form
-    "DD-DDmmm  text" within a month) for every day of a range. Only the first
+    "DD-DDmmm  text" within a month) for every day of a range; a date may
+    also be written mmmDD ("jan05"), at either end of a range. Only the first
     MAX_EVENT_LINES lines that are not blank or comments are parsed, and each
     day keeps at most MAX_EVENTS_PER_DAY events, in file order, so the result
     is bounded whatever the input size.
@@ -516,12 +544,13 @@ def parse_events_text(text: str, year: int) -> Events:
         parsed += 1
 
         match = _EVENT_LINE.match(line)
-        if match and (match[2] or match[4]):
-            days = _line_days(match, year)
+        dates = _line_dates(match[1]) if match else None
+        if dates:
+            days = _line_days(dates, year)
             if days:
                 if len(days) > 1:
                     ranges += 1
-                day_events = _day_events(match[5][:MAX_EVENT_LENGTH], len(days), ranges)
+                day_events = _day_events(match[2][:MAX_EVENT_LENGTH], len(days), ranges)
                 started = False  # a range whose start day is full starts later
                 for md, event in zip(days, day_events):
                     kept = events.setdefault(md, [])

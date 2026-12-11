@@ -121,6 +121,13 @@ def test_should_accept_the_short_range_form():
     assert parse("10-24jul  Vacation\n") == parse("10jul-24jul  Vacation\n")
 
 
+def test_should_accept_month_first_dates_at_either_end_of_a_range():
+    assert parse("jan05  a\nFEB14  b\n") == parse("05jan  a\n14feb  b\n")
+    expected = parse("05jan-10jan  Trip\n")
+    for line in ("jan05-jan10", "05jan-jan10", "jan05-10JAN"):
+        assert parse(f"{line}  Trip\n") == expected, line
+
+
 def test_should_skip_reversed_year_wrapping_and_invalid_ranges():
     text = "24jul-10jul  Back\n28dec-03jan  Wrap\n10apr-31apr  Bad\n10-24xyz  Bad\n05  NoMonth\n"
     assert parse(text) == {"days": {}, "dropped": {}}
@@ -253,6 +260,42 @@ def python_sheet_lines(text, year):
 @pytest.mark.parametrize("year", [2026, 2028])
 def test_parser_matches_calendar_core(year):
     assert parse(PARITY_TEXT, year) == as_js(parse_events_text(PARITY_TEXT, year))
+
+
+DATE_FORMS_TEXT = """jan05  Month first
+FEB14  Upper case
+05mar-mar07  Mixed range
+apr10-12apr  Mixed range the other way
+jun01-jun03  Month first range
+jan30-feb02  Across months
+feb27-mar02  Over Feb 29
+feb29  Leap day
+feb30  Bad day
+30feb  Bad day
+apr31  Bad day
+jan00  Zero
+dec32  Too big
+xyz01  Bad month
+jan05-feb30  Bad end
+jul24-jul10  Reversed
+dec28-jan03  Wraps
+10-jul24  Short form with month first
+jan05-10  Bare end
+2027-03-08  ISO
+08.03  Dots
+08/03  Slash
+08-03  Dash
+jan5  One digit
+january05  Long month
+mar٠٥  Arabic-Indic digits
+"""
+
+
+@pytest.mark.parametrize("year", [2026, 2028])
+def test_parser_matches_calendar_core_on_both_date_forms(year):
+    expected = as_js(parse_events_text(DATE_FORMS_TEXT, year))
+    assert parse(DATE_FORMS_TEXT, year) == expected
+    assert len(expected["days"]) > 10
 
 
 @pytest.mark.parametrize("year", [2026, 2028])
