@@ -998,7 +998,7 @@ def parse_events(typed: str, file_text: str, year: int) -> Events:
         return parse_events_text(f"{typed}\n{file_text}", year)
     except Exception as e:
         logger.error("Error processing events file: %s", type(e).__name__)
-        raise HTTPException(status_code=400, detail="Failed to process events file")
+        raise HTTPException(status_code=400, detail="Failed to process events")
 
 
 async def render_with_queue_limit(

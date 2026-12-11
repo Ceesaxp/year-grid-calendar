@@ -138,6 +138,19 @@ def test_typed_events_just_over_a_megabyte_are_refused_before_rendering(client, 
     assert captured == []
 
 
+def test_parse_failure_answers_400_naming_events_not_just_the_file(
+    client, captured, monkeypatch
+):
+    def broken_parser(text, year):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(web_app, "parse_events_text", broken_parser)
+    response = client.post("/generate", data={**FORM, "events_text": "01jan  x\n"})
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Failed to process events"
+    assert captured == []
+
+
 def test_should_not_log_typed_event_contents(client, caplog):
     caplog.set_level(logging.DEBUG)
     typed = "01jan  SECRET-TYPED-GRAULT\nbad SECRET-TYPED-GARPLY\n"
