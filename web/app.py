@@ -7,6 +7,7 @@ import logging
 import math
 import mimetypes
 import os
+import posixpath
 import re
 import string
 import sys
@@ -16,6 +17,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
+from urllib.parse import unquote
 
 import anyio
 import anyio.to_thread
@@ -394,6 +396,22 @@ FONT_CACHE_CONTROL = "public, max-age=31536000, immutable"
 CACHEABLE_STATUSES = frozenset({200, 206, 304})
 
 
+def static_cache_policy(path: str) -> str | None:
+    """The Cache-Control policy for a request path, or None outside /static/.
+
+    Decided on the decoded, normalised path, so "/static/fonts/../app.js" or
+    "/static/fonts/..%2fapp.js" is not mistaken for a font. A path with any
+    ".." segment never gets the immutable font policy.
+    """
+    decoded = unquote(path)
+    normalised = posixpath.normpath(decoded)
+    if not normalised.startswith("/static/"):
+        return None
+    if ".." not in decoded.split("/") and normalised.startswith("/static/fonts/"):
+        return FONT_CACHE_CONTROL
+    return STATIC_CACHE_CONTROL
+
+
 class StaticCacheMiddleware:
     """Pure ASGI middleware adding Cache-Control to successful /static/ responses.
 
@@ -405,11 +423,10 @@ class StaticCacheMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path = scope.get("path", "") if scope["type"] == "http" else ""
-        if not path.startswith("/static/"):
+        policy = static_cache_policy(path)
+        if policy is None:
             await self.app(scope, receive, send)
             return
-        policy = (FONT_CACHE_CONTROL if path.startswith("/static/fonts/")
-                  else STATIC_CACHE_CONTROL)
 
         async def send_with_cache_control(message: Message) -> None:
             if (message["type"] == "http.response.start"

@@ -410,6 +410,21 @@ def test_web_fonts_are_cached_for_a_year_as_immutable(status):
         b"public, max-age=31536000, immutable")
 
 
+@pytest.mark.parametrize("path", [
+    "/static/fonts/../app.js",
+    "/static/fonts/..%2fapp.js",
+    "/static/fonts/..%2Fapp.js",
+    "/static/fonts/%2e%2e/app.js",
+])
+def test_dot_dot_out_of_fonts_does_not_get_the_immutable_policy(path):
+    assert run_cache_middleware(path, 200) == b"public, max-age=86400"
+
+
+@pytest.mark.parametrize("path", ["/static/../web/app.py", "/static/..%2fapp.py"])
+def test_dot_dot_out_of_static_gets_no_cache_control(path):
+    assert run_cache_middleware(path, 200) is None
+
+
 def test_missing_static_files_are_not_cached():
     assert run_cache_middleware("/static/fonts/nope.woff2", 404) is None
     assert run_cache_middleware("/static/nope.js", 404) is None
