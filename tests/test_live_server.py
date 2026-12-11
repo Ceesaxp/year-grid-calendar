@@ -83,14 +83,22 @@ def test_should_close_connection_after_streamed_413(live_server):
     assert closed_at - first_byte_at < 2.0
 
 
-def test_head_sends_headers_and_no_body_over_the_wire(live_server):
-    conn = socket.create_connection(("127.0.0.1", live_server), timeout=5)
-    conn.sendall(b"HEAD / HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n")
+def raw_request(port: int, method: str, path: str) -> tuple[bytes, bytes]:
+    """Send one HTTP/1.1 request with Connection: close; return the raw head
+    and everything the server sent after it, exactly as it came off the wire."""
+    conn = socket.create_connection(("127.0.0.1", port), timeout=5)
+    conn.sendall(f"{method} {path} HTTP/1.1\r\nHost: test\r\n"
+                 "Connection: close\r\n\r\n".encode())
     response = b""
     while chunk := conn.recv(65536):
         response += chunk
     conn.close()
     head, _, body = response.partition(b"\r\n\r\n")
+    return head, body
+
+
+def test_head_sends_headers_and_no_body_over_the_wire(live_server):
+    head, body = raw_request(live_server, "HEAD", "/")
     assert head.startswith(b"HTTP/1.1 200"), head[:200]
     assert b"content-length: " in head.lower()
     assert body == b""
