@@ -238,9 +238,22 @@ Full deployment instructions available in [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ### API Endpoints
 
-- `GET /` - Web interface
+- `GET`/`HEAD /` - Web interface, rendered from `web/templates/index.html`
 - `POST /generate` - Generate calendar (form data)
-- `GET /health` - Health check endpoint
+- `GET`/`HEAD /health` - Health check endpoint
+- `GET`/`HEAD /robots.txt`, `/sitemap.xml` - SEO
+
+`POST /generate` takes `year` (default: this year, or next year from
+1 October), `title`, `style`, `paper`, the optional `font`, `bold_font` and
+`title_font` overrides, `notes` (`lines`, `dots` or `none`; default `lines`),
+`week_numbers` (`on`, `true` or `1` to show ISO week numbers), and events as
+`events_text` and/or an `events_file` upload.
+
+The page's web fonts are WOFF2 subsets of the bundled TTFs, built by
+`web/build_webfonts.py` in the Docker image (see
+[doc/LOCAL_DEV.md](doc/LOCAL_DEV.md) to build them locally). Set
+`APP_BUILD_DATE=YYYY-MM-DD` (a Docker build argument) to date the sitemap's
+`<lastmod>`; see [doc/DEPLOYMENT.md](doc/DEPLOYMENT.md).
 
 ## Calendar Layout
 

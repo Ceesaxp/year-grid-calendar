@@ -12,7 +12,13 @@ year-grid-calendar/
 │
 ├── web/                          # Web service components
 │   ├── app.py                    # FastAPI web application
+│   ├── templates/index.html      # Home page template (string.Template)
+│   ├── build_webfonts.py         # Build step: WOFF2 subsets of the TTFs
+│   ├── static/                   # Icons, manifest, app.js, og-image.png
+│   │   └── fonts/                # Built *.woff2 (gitignored; made in Docker)
 │   └── Dockerfile                # Container definition for web service
+│
+├── scripts/make_og_image.py      # One-off: renders web/static/og-image.png
 │
 ├── main.py                       # CLI entry point
 ├── events.txt                    # Example events file
@@ -72,31 +78,48 @@ year-grid-calendar/
 **Framework**: FastAPI
 
 **Endpoints**:
-- `GET /` - Serves HTML form interface
+- `GET`/`HEAD /` - Serves the HTML form, rendered from `web/templates/index.html`
 - `POST /generate` - Accepts form data, returns PDF
-- `GET /health` - Health check for monitoring
+- `GET`/`HEAD /health` - Health check for monitoring
+- `GET`/`HEAD /robots.txt`, `/sitemap.xml` - SEO; the sitemap's `<lastmod>`
+  is `APP_BUILD_DATE` (YYYY-MM-DD) or else the template file's modification date
+- `/static/*` - Static files: `Cache-Control: public, max-age=86400`, and
+  `public, max-age=31536000, immutable` for `/static/fonts/*`
+
+**Page template**: `web/templates/index.html` is loaded once at startup and
+filled with `string.Template.substitute`. Text values are HTML-escaped; the
+JSON-LD blocks (`WebApplication`, `FAQPage`) are built from dicts and
+JSON-escaped with `<`, `>` and `&` written as `\u` escapes. The year the page
+offers (`default_year`) is the current UTC year, or next year from 1 October;
+it is also the `/generate` default.
+
+**Form fields** (`POST /generate`): `year`, `title`, `style`, `paper`,
+`font`, `bold_font`, `title_font`, `notes` (`lines`, `dots` or `none`;
+default `lines`), `week_numbers` (`on`, `true` or `1` turn ISO week numbers
+on), `events_text`, `events_file`.
 
 **Features**:
-- File upload handling
-- Temporary file management
+- File upload handling, in memory (no temporary files)
 - Responsive HTML/CSS interface
-- Automatic cleanup
 
 **Design**: Imports `calendar_core` and wraps it with HTTP request/response handling.
 
-### 4. Container (`web/Dockerfile`)
+### 4. Container (`Dockerfile.do`, alpine; `web/Dockerfile`, debian-slim)
 
-**Base Image**: `python:3.12-slim`
+**Stages**:
+1. `fonts` - downloads the TTFs and checks them against `fonts/SHA256SUMS`
+2. `deps` - `uv sync --frozen --no-dev` of the runtime dependencies
+3. `webfonts` - `uv sync --only-group webfonts` (fontTools) and runs
+   `web/build_webfonts.py` on the verified TTFs
+4. runtime - the venv, `src/`, `web/`, the TTFs and the `.woff2` files only
+   (no uv, no fontTools), running as uid 1000
 
-**Layers**:
-1. System dependencies (fonts)
-2. Application code (src/ and web/)
-3. Python dependencies (reportlab, fastapi, uvicorn)
-4. Service configuration
+**Build argument**: `APP_BUILD_DATE` (set by `scripts/deploy-do.sh` from
+`date -u +%F`) becomes the env var used for the sitemap's `<lastmod>`.
 
 **Entry Point**: `uvicorn web.app:app`
 
-**Port**: 8000
+**Port**: 8080
 
 ### 5. Orchestration (`docker-compose.yml`)
 
