@@ -573,6 +573,31 @@ def test_real_offered_fonts_override_the_style_faces_they_replace(
     assert options.fonts.bold == web_app.setup_style("clear").bold
 
 
+def _custom_font_values(html: str, select_id: str) -> list[str]:
+    body = re.search(rf'<select id="{select_id}"[^>]*>(.*?)</select>', html, re.S).group(1)
+    return [v for v in re.findall(r'value="([^"]*)"', body) if v]
+
+
+def test_fonts_dir_with_only_prata_shows_the_notice_and_empty_menus(
+        monkeypatch, tmp_path, client):
+    fonts = tmp_path / "fonts"
+    fonts.mkdir()
+    (fonts / "Prata-Regular.ttf").symlink_to(bundled_fonts_dir() / "Prata-Regular.ttf")
+    use_font_dir(monkeypatch, fonts)
+    names = web_app.bundled_font_names(fonts)
+    monkeypatch.setattr(web_app, "BUNDLED_FONTS", names)
+    monkeypatch.setattr(web_app, "ALL_FONTS", web_app.offered_fonts(names))
+    html = client.get("/").text
+    for select_id in ("font", "bold_font", "title_font"):
+        assert _custom_font_values(html, select_id) == [], select_id
+    assert web_app.FONT_NOTICE in html
+
+
+def test_offered_fonts_hide_the_notice(client, monkeypatch):
+    monkeypatch.setattr(web_app, "ALL_FONTS", ["NotoSans-Regular"])
+    assert web_app.FONT_NOTICE not in client.get("/").text
+
+
 def test_standard_pdf_fonts_are_never_offered():
     assert web_app.offered_fonts(["Helvetica", "Helvetica-Bold", "Times-Bold", "Courier"]) == []
     assert not {"Helvetica", "Helvetica-Bold", "Times-Roman", "Courier"} & set(web_app.ALL_FONTS)

@@ -892,7 +892,7 @@ def render_home_page(year: int) -> str:
             "app_js_version": ASSET_VERSIONS["app.js"],
         },
         markup={
-            "font_notice": FONT_NOTICE if len(BUNDLED_FONTS) == 0 else "",
+            "font_notice": FONT_NOTICE if not ALL_FONTS else "",
             "style_tiles": generate_style_tiles(str(year)),
             "paper_choices": generate_paper_choices(),
             "faq_details": generate_faq_details(FAQ),
