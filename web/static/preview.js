@@ -315,10 +315,27 @@
     }
   }
 
+  // The chosen file's text. Each read takes a token from begin(); a read that
+  // finishes after a clear() or a newer begin() is stale and accept() drops it.
+  function eventsFileSlot() {
+    let generation = 0, text = "";
+    return {
+      get text() { return text; },
+      begin() { return ++generation; },
+      isCurrent(token) { return token === generation; },
+      accept(token, value) {
+        if (token !== generation) return false;
+        text = value;
+        return true;
+      },
+      clear() { generation++; text = ""; },
+    };
+  }
+
   const api = {
     parseEvents, calendarCells, firstDayIndices, eventLabels,
     wrapEvent, eventLines, sheetLines, isoWeek, pyStrip, WEEKDAYS,
-    mergeEventsText, checkEventsFile,
+    mergeEventsText, checkEventsFile, eventsFileSlot,
   };
   if (typeof globalThis === "object" && !globalThis.YGCPreview) {
     globalThis.YGCPreview = Object.freeze(api);
@@ -334,7 +351,7 @@
     const weeksInput = $("week_numbers"), fileInput = $("events_file");
     const PAPER = { A1: "A1, 841 × 594 mm.", A2: "A2, 594 × 420 mm.", A3: "A3, 420 × 297 mm." };
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-    let fileText = "";
+    const fileSlot = eventsFileSlot();
 
     const minYear = +yearInput.min, maxYear = +yearInput.max;
     const defaultYear = +yearInput.defaultValue;
@@ -387,7 +404,7 @@
 
     function render(animate) {
       const year = currentYear();
-      const cells = calendarCells(year, parseEvents(mergeEventsText(eventsInput.value, fileText), year));
+      const cells = calendarCells(year, parseEvents(mergeEventsText(eventsInput.value, fileSlot.text), year));
       const starts = new Set(firstDayIndices(cells));
       const frag = document.createDocumentFragment();
       cells.forEach((c, i) => {
@@ -444,9 +461,12 @@
 
     // --- the events file: read in the browser, merged after the typed text ---
     const fileStatus = $("file-status"), fileError = $("file-error");
+    let pendingReader = null;
     function clearFile(message) {
+      if (pendingReader) pendingReader.abort();
+      pendingReader = null;
+      fileSlot.clear();
       fileInput.value = "";
-      fileText = "";
       fileStatus.hidden = true;
       $("file-name").textContent = "";
       fileError.textContent = message || "";
@@ -458,20 +478,25 @@
         clearFile(unread.error);
         return;
       }
-      const reader = new FileReader();
+      if (pendingReader) pendingReader.abort();
+      const token = fileSlot.begin();
+      const reader = pendingReader = new FileReader();
+      const current = () => fileSlot.isCurrent(token);
       reader.onload = () => {
+        if (!current()) return;
+        pendingReader = null;
         const checked = checkEventsFile(file.name, file.size, reader.result);
         if (checked.error) {
           clearFile(checked.error);
           return;
         }
-        fileText = checked.text;
+        fileSlot.accept(token, checked.text);
         $("file-name").textContent = file.name;
         fileStatus.hidden = false;
         fileError.textContent = "";
         render(false);
       };
-      reader.onerror = () => clearFile("That file could not be read.");
+      reader.onerror = () => { if (current()) clearFile("That file could not be read."); };
       reader.readAsArrayBuffer(file);
     }
 

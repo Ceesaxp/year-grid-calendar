@@ -303,6 +303,35 @@ def test_should_refuse_a_file_that_is_not_utf8():
         "error": "That file is not UTF-8 text. Save it as UTF-8 and try again."}
 
 
+SLOT_HARNESS = r"""
+const fs = require('fs');
+const vm = require('vm');
+const sandbox = {};
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), sandbox);
+const slot = sandbox.YGCPreview.eventsFileSlot();
+const log = [];
+const first = slot.begin();
+slot.clear();                                   // Remove pressed while reading
+log.push([slot.accept(first, 'stale'), slot.text]);
+const second = slot.begin();
+const third = slot.begin();                     // another file chosen
+log.push([slot.isCurrent(second), slot.isCurrent(third)]);
+log.push([slot.accept(second, 'older'), slot.text]);
+log.push([slot.accept(third, 'newest'), slot.text]);
+slot.clear();
+log.push([null, slot.text]);
+console.log(JSON.stringify(log));
+"""
+
+
+def test_file_slot_ignores_reads_finished_after_a_clear_or_a_newer_file():
+    out = subprocess.run([node_or_skip(), "-e", SLOT_HARNESS, str(PREVIEW_JS)],
+                         capture_output=True, text=True, timeout=20)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == [
+        [False, ""], [False, True], [False, ""], [True, "newest"], [None, ""]]
+
+
 # --- constants shared with Python -----------------------------------------------
 
 
