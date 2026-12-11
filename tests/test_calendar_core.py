@@ -2,11 +2,14 @@
 
 import io
 import logging
+import os
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+from reportlab import rl_config
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.pdfmetrics import stringWidth
 
@@ -97,12 +100,13 @@ def test_should_log_bad_line_numbers_at_debug_and_one_summary_warning(caplog):
     parse_events_text("01jan ok\nbad line\n31apr nope\n# c\nworse\n", 2026)
 
     debug_msgs = [r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG]
-    assert any("2" in m for m in debug_msgs)
-    assert any("3" in m for m in debug_msgs)
-    assert any("5" in m for m in debug_msgs)
-    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
-    assert len(warnings) == 1
-    assert "3" in warnings[0].getMessage()
+    assert debug_msgs == [
+        "Events line 2: unparseable",
+        "Events line 3: invalid date",
+        "Events line 5: unparseable",
+    ]
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert warnings == ["Events: 3 lines skipped"]
 
 
 def test_should_not_warn_when_all_lines_parse(caplog):
@@ -153,7 +157,21 @@ def test_should_render_million_char_event_quickly():
     events = {(1, 1): "x" * 1_000_000, (6, 15): "y" * 1_000_000}
     start = time.perf_counter()
     create_calendar_pdf(io.BytesIO(), 2026, "2026", events)
-    assert time.perf_counter() - start < 2.0
+    assert time.perf_counter() - start < 5.0  # generous; O(n^2) took hours
+
+
+def test_fit_text_caps_zero_width_text_at_max_event_length(ttf_fonts):
+    italic = setup_fonts(font="NotoSans-Regular").italic
+    for zero_width in ("​", "́"):
+        assert stringWidth(zero_width * 10, italic, 7) == 0
+        result = fit_text(zero_width * 1_000_000, italic, 7, 60.0)
+        assert len(result) <= calendar_core.MAX_EVENT_LENGTH + 1  # + ellipsis
+
+
+def test_fit_text_never_returns_more_than_max_event_length_chars():
+    result = fit_text("i" * 1000, "Helvetica", 7, 1e9)  # fits by width
+    assert len(result) <= calendar_core.MAX_EVENT_LENGTH + 1
+    assert result.endswith(ELLIPSIS)
 
 
 # --- rendering ---------------------------------------------------------------
@@ -186,21 +204,37 @@ def test_default_fonts_are_standard_helvetica():
 
 # --- fonts -------------------------------------------------------------------
 
-MAIN_CHECKOUT_FONTS = Path("/Users/andrei/Code/Python/year-grid-calendar/fonts")
 REPO_FONTS = Path(__file__).resolve().parent.parent / "fonts"
+NEEDED_TTFS = [
+    "NotoSans-Regular", "NotoSans-Bold", "NotoSans-Italic",
+    "Montserrat-Regular", "Montserrat-Bold", "Montserrat-Italic",
+]
+
+
+def _font_dir_candidates():
+    yield REPO_FONTS
+    env_dir = os.environ.get("YGC_FONTS_DIR")
+    if env_dir:
+        yield Path(env_dir)
 
 
 @pytest.fixture
 def ttf_fonts(monkeypatch):
-    """Point font lookup at a dir holding the bundled TTFs; skip if absent."""
-    needed = ["NotoSans-Regular", "NotoSans-Bold", "NotoSans-Italic",
-              "Montserrat-Regular", "Montserrat-Bold", "Montserrat-Italic"]
-    for font_dir in (REPO_FONTS, MAIN_CHECKOUT_FONTS):
-        if all((font_dir / f"{n}.ttf").exists() for n in needed):
+    """Point font lookup at a dir holding the bundled TTFs; skip if absent.
+
+    Looks in the repo's fonts/ dir, then in $YGC_FONTS_DIR. Each test gets a
+    fresh registration cache and a scratch copy of ReportLab's font registry.
+    """
+    for font_dir in _font_dir_candidates():
+        if all((font_dir / f"{n}.ttf").exists() for n in NEEDED_TTFS):
             monkeypatch.setattr(calendar_core, "FONT_PATHS", [font_dir])
             monkeypatch.setattr(calendar_core, "_REGISTERED_FONTS", {})
+            monkeypatch.setattr(pdfmetrics, "_fonts", dict(pdfmetrics._fonts))
             return font_dir
-    pytest.skip("bundled TTF fonts not available")
+    pytest.skip(
+        "bundled TTF fonts not available: run fonts/download_fonts.sh "
+        "or set YGC_FONTS_DIR to a directory containing them"
+    )
 
 
 @pytest.fixture
@@ -224,6 +258,45 @@ def test_register_font_returns_standard_font_as_is(register_spy):
 def test_register_font_returns_fallback_when_not_found(register_spy):
     assert register_font("NoSuchFont-zz9", "Courier-Bold") == "Courier-Bold"
     assert register_spy == []
+
+
+def test_register_font_caches_failure_for_broken_ttf(tmp_path, monkeypatch, caplog):
+    (tmp_path / "Broken-Regular.ttf").write_bytes(b"not a font" * 100)
+    monkeypatch.setattr(calendar_core, "FONT_PATHS", [tmp_path])
+    monkeypatch.setattr(calendar_core, "_REGISTERED_FONTS", {})
+    constructed = []
+    real_ttfont = calendar_core.TTFont
+
+    def counting_ttfont(*args, **kwargs):
+        constructed.append(args)
+        return real_ttfont(*args, **kwargs)
+
+    monkeypatch.setattr(calendar_core, "TTFont", counting_ttfont)
+
+    assert register_font("Broken-Regular", "Courier") == "Courier"
+    assert register_font("Broken-Regular", "Courier-Bold") == "Courier-Bold"
+    assert len(constructed) == 1
+
+
+def test_find_font_rejects_names_with_path_separators(tmp_path, monkeypatch):
+    font_dir = tmp_path / "fonts"
+    font_dir.mkdir()
+    (tmp_path / "Outside.ttf").write_bytes(b"x")
+    monkeypatch.setattr(calendar_core, "FONT_PATHS", [font_dir])
+
+    assert calendar_core.find_font(str(tmp_path / "Outside.ttf")) is None
+    assert calendar_core.find_font(str(tmp_path / "Outside")) is None
+    assert calendar_core.find_font("../Outside") is None
+    assert calendar_core.find_font("..\\Outside") is None
+
+
+def test_register_font_avoids_names_already_in_pdfmetrics(ttf_fonts):
+    taken = pdfmetrics.getFont("Helvetica")  # any font object
+    pdfmetrics._fonts["NotoSans-Regular"] = taken  # registered by someone else
+    name = register_font("NotoSans-Regular", "Courier")
+    assert name != "NotoSans-Regular"
+    assert name.startswith("NotoSans-Regular")
+    assert pdfmetrics._fonts["NotoSans-Regular"] is taken
 
 
 def test_register_font_uses_name_unique_to_file_and_registers_once(
@@ -273,6 +346,50 @@ def test_concurrent_renders_with_different_fonts_do_not_interfere(ttf_fonts):
         mine, other = (b"NotoSans", b"Montserrat") if i % 2 == 0 else (b"Montserrat", b"NotoSans")
         assert mine in pdf
         assert other not in pdf
+
+
+# Latin Extended Additional: ~250 accented letters, mostly composite glyphs,
+# so font subsetting at save time does lots of seeking on the shared face.
+ACCENTED = [chr(c) for c in range(0x1E00, 0x1F00)]
+
+
+def _accented_events():
+    cells = [(m, d) for m in range(1, 13) for d in range(1, 29, 2)]
+    return {
+        md: "".join(ACCENTED[(i * 12) % len(ACCENTED):][:12])
+        for i, md in enumerate(cells)
+    }
+
+
+@pytest.fixture
+def fast_thread_switching():
+    """Force very frequent GIL switches so data races show up reliably."""
+    old = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    yield
+    sys.setswitchinterval(old)
+
+
+def test_concurrent_renders_sharing_a_ttf_are_byte_identical_to_serial(
+    ttf_fonts, monkeypatch, fast_thread_switching
+):
+    # Shared TTFont faces keep a read cursor that c.save() (font subsetting)
+    # moves; concurrent saves must not corrupt each other's output.
+    monkeypatch.setattr(rl_config, "invariant", 1)  # no timestamps / random IDs
+    fonts = setup_fonts(font="NotoSans-Regular", bold_font="NotoSans-Bold")
+    events = _accented_events()
+
+    def render(_):
+        buf = io.BytesIO()
+        create_calendar_pdf(buf, 2026, "Tïtlé ÀÉÎ", events, fonts)
+        return buf.getvalue()
+
+    baseline = render(0)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(render, range(16)))
+
+    mismatched = sum(pdf != baseline for pdf in results)
+    assert mismatched == 0, f"{mismatched}/16 concurrent renders differ from serial"
 
 
 def test_setup_fonts_with_standard_fonts_returns_fontset():

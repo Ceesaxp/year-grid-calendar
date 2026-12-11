@@ -39,8 +39,6 @@ STANDARD_FONTS = {
     "Times-Bold",
     "Times-Italic",
     "Times-BoldItalic",
-    "Courier-Oblique",
-    "Helvetica-Oblique",
 }
 
 
@@ -51,8 +49,13 @@ def find_font(font_name: str) -> str | None:
         font_name: Font name with or without .ttf/.ttc extension
 
     Returns:
-        Full path to font file if found, None otherwise
+        Full path to font file if found, None otherwise (including for names
+        that are absolute or contain a path separator, which could otherwise
+        escape FONT_PATHS)
     """
+    if "/" in font_name or "\\" in font_name or Path(font_name).is_absolute():
+        return None
+
     # If no extension provided, try both .ttf and .ttc
     if not (font_name.endswith(".ttf") or font_name.endswith(".ttc")):
         extensions = [".ttf", ".ttc"]
@@ -68,15 +71,23 @@ def find_font(font_name: str) -> str | None:
     return None
 
 
-# Resolved font file path -> registered ReportLab font name. Each TTF is parsed
-# and registered once per process; guarded by _REGISTER_LOCK for thread safety.
-_REGISTERED_FONTS: dict[str, str] = {}
+# Resolved font file path -> registered ReportLab font name, or None if the
+# file failed to load. Each TTF is parsed at most once per process; guarded by
+# _REGISTER_LOCK for thread safety.
+_REGISTERED_FONTS: dict[str, str | None] = {}
 _REGISTER_LOCK = threading.Lock()
+
+# Registered TTFonts are shared process-wide. Their parser keeps a mutable
+# read cursor that c.save() moves while subsetting glyphs (TTFontFile.makeSubset),
+# so saves must be serialized. Drawing (stringWidth/splitString) only reads
+# precomputed tables and per-document state, so it may run concurrently.
+_SAVE_LOCK = threading.Lock()
 
 
 def _unique_font_name(font_path: Path) -> str:
-    """Font name for a file: its stem, suffixed if taken by another file."""
-    taken = set(_REGISTERED_FONTS.values()) | STANDARD_FONTS
+    """Font name for a file: its stem, suffixed if the name is already taken."""
+    taken = STANDARD_FONTS | set(pdfmetrics.getRegisteredFontNames())
+    taken |= {n for n in _REGISTERED_FONTS.values() if n}
     name, n = font_path.stem, 1
     while name in taken:
         n += 1
@@ -107,7 +118,7 @@ def register_font(font_file: str, fallback: str) -> str:
     with _REGISTER_LOCK:
         key = str(font_path)
         if key in _REGISTERED_FONTS:
-            return _REGISTERED_FONTS[key]
+            return _REGISTERED_FONTS[key] or fallback
         name = _unique_font_name(font_path)
         try:
             # For .ttc collections use the first font in the collection
@@ -116,6 +127,7 @@ def register_font(font_file: str, fallback: str) -> str:
             else:
                 pdfmetrics.registerFont(TTFont(name, key))
         except Exception as e:
+            _REGISTERED_FONTS[key] = None  # don't re-parse a broken file
             logger.warning("Failed to register font %s: %s", font_file, e)
             return fallback
         _REGISTERED_FONTS[key] = name
@@ -232,7 +244,7 @@ def parse_events_text(text: str, year: int) -> dict[tuple[int, int], str]:
         "dec": 12,
     }
 
-    # Never log line contents: event text is private (see SECURITY.md).
+    # Never log line contents: event text is private (see doc/SECURITY.md).
     skipped = 0
     for line_no, line in enumerate(text.split("\n"), start=1):
         line = line.strip()
@@ -317,32 +329,31 @@ def generate_calendar_cells(year: int, events: dict[tuple[int, int], str]) -> li
 def fit_text(text: str, font: str, size: float, max_width: float) -> str:
     """Return text, or its longest prefix plus an ellipsis, fitting max_width.
 
-    Cost is O(k log k) in the length k of the fitted prefix, independent of
-    len(text). Returns "" if not even the ellipsis fits.
+    Text longer than MAX_EVENT_LENGTH characters is always truncated, even if
+    it would fit by width (zero-width glyphs measure 0), so the result has at
+    most MAX_EVENT_LENGTH + 1 characters and the cost is
+    O(MAX_EVENT_LENGTH * log MAX_EVENT_LENGTH) whatever len(text) is.
+    Returns "" if not even the ellipsis fits.
     """
 
     def width(s: str) -> float:
         return pdfmetrics.stringWidth(s, font, size)
 
-    # Exponential search: find a prefix length `hi` that overflows, so later
-    # measurements never touch more of `text` than roughly twice what fits.
-    hi = 16
-    while hi < len(text) and width(text[:hi]) <= max_width:
-        hi *= 2
-    if hi >= len(text) and width(text) <= max_width:
+    capped = text[:MAX_EVENT_LENGTH]
+    if len(capped) == len(text) and width(text) <= max_width:
         return text
-
-    # Binary search for the longest prefix k with width(prefix + ellipsis) fitting.
-    lo, hi = 0, min(hi, len(text))
     if width(ELLIPSIS) > max_width:
         return ""
+
+    # Binary search for the longest prefix with width(prefix + ellipsis) fitting.
+    lo, hi = 0, len(capped)
     while lo < hi:
         mid = (lo + hi + 1) // 2
-        if width(text[:mid] + ELLIPSIS) <= max_width:
+        if width(capped[:mid] + ELLIPSIS) <= max_width:
             lo = mid
         else:
             hi = mid - 1
-    return text[:lo] + ELLIPSIS
+    return capped[:lo] + ELLIPSIS
 
 
 def draw_cell(
@@ -514,7 +525,8 @@ def create_calendar_pdf(
             col = 0
             row += 1
 
-    c.save()
+    with _SAVE_LOCK:  # see _SAVE_LOCK: font subsetting mutates shared faces
+        c.save()
     logger.debug(
         "Rendered calendar: year=%d events=%d cells=%d", year, len(events), len(cells)
     )
