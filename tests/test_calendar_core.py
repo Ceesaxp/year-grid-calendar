@@ -720,3 +720,88 @@ def test_pick_face_without_fallbacks_checks_nothing(monkeypatch):
         raise AssertionError("coverage looked up")
     monkeypatch.setattr(calendar_core, "font_covers", boom)
     assert calendar_core.pick_face("ć", "F") == "F"
+
+
+@pytest.fixture
+def drawn_faces(monkeypatch):
+    """Record (text, font name, font size) for every drawString while rendering."""
+    from reportlab.pdfgen import canvas as rl_canvas
+    calls: list[tuple[str, str, float]] = []
+    real = rl_canvas.Canvas.drawString
+
+    def spy(self, x, y, text, *args, **kwargs):
+        calls.append((text, self._fontname, self._fontsize))
+        return real(self, x, y, text, *args, **kwargs)
+
+    monkeypatch.setattr(rl_canvas.Canvas, "drawString", spy)
+    return calls
+
+
+def _render_style(key, title, events=None):
+    fonts = setup_style(key)
+    create_calendar_pdf(io.BytesIO(), 2027, title, events or {},
+                        options=RenderOptions(fonts=fonts))
+    return fonts
+
+
+def _face_of(calls, text):
+    faces = [face for drawn, face, _size in calls if drawn == text]
+    assert faces, f"{text!r} not drawn"
+    return faces[0]
+
+
+def test_classic_title_missing_from_prata_falls_back_to_the_bold_face(ttf_fonts, drawn_faces):
+    fonts = _render_style("classic", "Ćevapi 2027")
+    face = _face_of(drawn_faces, "Ćevapi 2027")
+    assert face != fonts.title
+    assert face == fonts.bold
+    assert calendar_core.font_covers(face, "Ćevapi 2027")
+
+
+def test_classic_title_measures_with_the_fallback_face(ttf_fonts, drawn_faces):
+    fonts = _render_style("classic", "Ćevapi 2027")
+    size = [s for text, _f, s in drawn_faces if text == "Ćevapi 2027"][0]
+    assert size == pytest.approx(calendar_core.title_size("Ćevapi 2027", fonts.bold))
+
+
+def test_classic_title_prata_covers_stays_in_prata(ttf_fonts, drawn_faces):
+    fonts = _render_style("classic", "Evening 2027")
+    assert _face_of(drawn_faces, "Evening 2027") == fonts.title
+
+
+def test_classic_event_the_regular_face_covers_stays_regular(ttf_fonts, drawn_faces):
+    fonts = _render_style("classic", "T", {(1, 5): [DayEvent("ćčšž")]})
+    assert _face_of(drawn_faces, "ćčšž") == fonts.regular
+
+
+def test_event_in_greek_falls_back_to_noto_sans_when_registered(ttf_fonts, drawn_faces):
+    noto = register_font("NotoSans-Regular", "")
+    fonts = _render_style("clear", "T", {(1, 6): [DayEvent("Καλημέρα")]})
+    assert not calendar_core.font_covers(fonts.regular, "Καλημέρα")
+    assert _face_of(drawn_faces, "Καλημέρα") == noto
+
+
+def test_fallback_event_lines_wrap_to_the_cell_in_the_face_drawn(ttf_fonts, drawn_faces):
+    noto = register_font("NotoSans-Regular", "")
+    text = "Καλημέρα κόσμε, σήμερα γιορτάζουμε τα γενέθλια της γιαγιάς"
+    _render_style("clear", "T", {(1, 6): [DayEvent(text)]})
+    max_width = calendar_core.CELL_WIDTH - 2 * calendar_core.PADDING
+    lines = [(t, f, s) for t, f, s in drawn_faces if t and t[0] in "Καλκσγτ"]
+    assert len(lines) >= calendar_core.EVENT_MAX_LINES  # also next year's 6 Jan
+    assert all(face == noto for _t, face, _s in lines)
+    assert all(stringWidth(t, face, s) <= max_width for t, face, s in lines)
+
+
+def test_event_in_greek_without_noto_sans_registered_keeps_a_style_face(
+        ttf_fonts, drawn_faces):
+    fonts = _render_style("clear", "T", {(1, 6): [DayEvent("Καλημέρα")]})
+    assert _face_of(drawn_faces, "Καλημέρα") in (fonts.regular, fonts.bold)
+
+
+def test_more_line_and_fixed_strings_stay_in_the_style_faces(ttf_fonts, drawn_faces):
+    register_font("NotoSans-Regular", "")
+    events = {(1, 6): [DayEvent("Καλημέρα")] * 4}
+    fonts = _render_style("clear", "T", events)
+    assert _face_of(drawn_faces, "Καλημέρα") != fonts.regular
+    assert _face_of(drawn_faces, "+2 more") == fonts.regular
+    assert _face_of(drawn_faces, "Wed") == fonts.regular

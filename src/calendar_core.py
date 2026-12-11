@@ -212,6 +212,33 @@ def pick_face(text: str, preferred: str, *fallbacks: str) -> str:
     return best
 
 
+# The bundled face with the widest script coverage, tried last for user text.
+WIDE_FALLBACK = "NotoSans-Regular"
+
+
+def _wide_fallback() -> tuple[str, ...]:
+    """WIDE_FALLBACK's registered name, if its file is registered; else ()."""
+    for path, name in list(_REGISTERED_FONTS.items()):
+        if name and Path(path).stem == WIDE_FALLBACK:
+            return (name,)
+    return ()
+
+
+def _distinct(preferred: str, faces: tuple[str, ...]) -> tuple[str, ...]:
+    """faces in order, without duplicates or preferred itself."""
+    return tuple(f for f in dict.fromkeys(faces) if f != preferred)
+
+
+def title_fallbacks(fonts: FontSet) -> tuple[str, ...]:
+    """Faces tried, in order, for a title fonts.title lacks glyphs for."""
+    return _distinct(fonts.title, (fonts.bold, fonts.regular, *_wide_fallback()))
+
+
+def event_fallbacks(fonts: FontSet) -> tuple[str, ...]:
+    """Faces tried, in order, for event text fonts.regular lacks glyphs for."""
+    return _distinct(fonts.regular, (fonts.bold, *_wide_fallback()))
+
+
 NOTES_MODES = ("lines", "dots", "none")
 
 
@@ -655,22 +682,28 @@ def event_lines(
 
 def event_runs(
     labels: list[tuple[str, bool]], font: str, size: float, max_width: float,
-    max_lines: int = EVENT_MAX_LINES, hidden: int = 0,
+    max_lines: int = EVENT_MAX_LINES, hidden: int = 0, fallbacks: tuple[str, ...] = (),
 ) -> list[tuple[str, bool, str]]:
     """event_lines, with the face each line is measured and drawn in:
-    (line, muted, face)."""
-    lines, shown = _fill_lines(labels, font, size, max_width, max_lines)
+    (line, muted, face).
+
+    Each label is set in pick_face(label, font, *fallbacks); "+N more" stays
+    in font.
+    """
+    faces = [pick_face(text[:MAX_EVENT_LENGTH], font, *fallbacks) for text, _ in labels]
+    lines, shown = _fill_lines(labels, faces, size, max_width, max_lines)
     if shown == len(labels) and not hidden:
         return lines
-    lines, shown = _fill_lines(labels, font, size, max_width, max_lines - 1)
+    lines, shown = _fill_lines(labels, faces, size, max_width, max_lines - 1)
     return lines + [(f"+{len(labels) - shown + hidden} more", True, font)]
 
 
-def _fill_lines(labels, font, size, max_width, max_lines):
-    """Greedy layout of labels into max_lines; returns (lines, labels shown)."""
+def _fill_lines(labels, faces, size, max_width, max_lines):
+    """Greedy layout of labels, each in its face, into max_lines; returns
+    (lines, labels shown)."""
     lines: list[tuple[str, bool, str]] = []
     shown = 0
-    for text, muted in labels:
+    for (text, muted), font in zip(labels, faces):
         left = max_lines - len(lines)
         if left <= 0:
             break
@@ -848,7 +881,7 @@ def _draw_day(c, x, y, value, date_obj, is_gray, day_events: list[DayEvent],
         c.rect(x, y + CELL_HEIGHT - EVENT_BAR, CELL_WIDTH, EVENT_BAR, stroke=0, fill=1)
         labels = event_labels(day_events, first_in_row)
         lines = event_runs(labels, fonts.regular, EVENT_SIZE, CELL_WIDTH - 2 * PADDING,
-                           hidden=hidden)
+                           hidden=hidden, fallbacks=event_fallbacks(fonts))
         text_color = GRAY_50 if is_gray else TEXT
         muted_color = LIGHT_GREY if is_gray else GRAPHITE
         line_y = baseline - DAY_SIZE * 0.35 - EVENT_LEADING
@@ -937,8 +970,9 @@ def create_calendar_pdf(
         c.scale(scale, scale)
 
     # Title: baseline a fixed distance above the grid
-    size = title_size(title, fonts.title)
-    c.setFont(fonts.title, size)
+    title_face = pick_face(title, fonts.title, *title_fallbacks(fonts))
+    size = title_size(title, title_face)
+    c.setFont(title_face, size)
     c.setFillColor(TEXT)
     c.drawString(GRID_X + BORDER, GRID_Y + GRID_HEIGHT + TITLE_GAP, title)
 
