@@ -106,10 +106,12 @@ FONTS_DIR = Path(__file__).parent.parent / "fonts"
 
 
 def bundled_font_names(fonts_dir: Path) -> list[str]:
-    """The stems of the .ttf files in fonts_dir ([] if it does not exist)."""
+    """The stems of the .ttf files in fonts_dir ([] if it does not exist),
+    skipping dotfiles such as macOS "._Name.ttf" resource forks."""
     if not fonts_dir.exists():
         return []
-    return [font_file.stem for font_file in fonts_dir.glob("*.ttf")]
+    return [font_file.stem for font_file in fonts_dir.glob("*.ttf")
+            if not font_file.name.startswith(".")]
 
 
 BUNDLED_FONTS = bundled_font_names(FONTS_DIR)

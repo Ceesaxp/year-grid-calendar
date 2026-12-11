@@ -525,6 +525,16 @@ def font_dir(monkeypatch, tmp_path):
     return use_font_dir(monkeypatch, fonts)
 
 
+def test_bundled_font_names_skip_dotfiles(tmp_path):
+    for name in ("Real-Regular.ttf", "._Real-Regular.ttf", ".Hidden.ttf", "notes.txt"):
+        (tmp_path / name).write_bytes(b"")
+    assert web_app.bundled_font_names(tmp_path) == ["Real-Regular"]
+
+
+def test_bundled_font_names_of_a_missing_dir_are_empty(tmp_path):
+    assert web_app.bundled_font_names(tmp_path / "absent") == []
+
+
 def test_offered_fonts_are_the_bundled_ttfs_covering_the_required_chars(font_dir):
     stems = sorted(p.stem for p in font_dir.glob("*.ttf"))
     offered = web_app.offered_fonts(stems)
