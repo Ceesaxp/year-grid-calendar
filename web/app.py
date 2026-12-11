@@ -628,7 +628,7 @@ def validate_events_file(file: UploadFile) -> None:
         return
 
     # Check file extension
-    if not file.filename.endswith(".txt"):
+    if not file.filename.lower().endswith(".txt"):
         raise HTTPException(status_code=400, detail="Events file must be a .txt file")
 
     # Check filename for path traversal
