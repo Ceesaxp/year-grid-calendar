@@ -744,7 +744,10 @@ def test_pick_user_face_does_not_recheck_a_covering_first_pick(get_font_calls):
     assert get_font_calls == ["Helvetica"]
 
 
-def test_pick_user_face_without_a_covering_face_stays_bounded_by_faces(get_font_calls):
+def test_pick_user_face_without_a_covering_face_stays_bounded_by_faces(
+        get_font_calls, tmp_path, monkeypatch):
+    monkeypatch.setattr(calendar_core, "FONT_PATHS", [tmp_path])  # no WIDE_FALLBACK file
+    monkeypatch.setattr(calendar_core, "_REGISTERED_FONTS", {})
     faces = ("Helvetica", "Helvetica-Bold", "Times-Roman")
     assert calendar_core.pick_user_face(_MIXED_SCRIPT, *faces) == "Helvetica"
     # once per face for the style, once more per face with WIDE_FALLBACK
