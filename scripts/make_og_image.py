@@ -2,9 +2,10 @@
 
 Renders the default year in the clear style with a few sample events, then
 places the sheet, with a soft shadow, on the site's wall colour. PyMuPDF is a
-one-off tool here, not a project dependency:
+one-off tool here, not a project dependency; the rest comes from the project
+environment, as the default year is web.app's:
 
-    uv run --no-project --with reportlab --with pymupdf \\
+    uv run --with pymupdf \\
         python scripts/make_og_image.py [--fonts-dir DIR] [--year YEAR] [--out PATH]
 
 Fonts come from --fonts-dir, else $YGC_FONTS_DIR, else the repo's fonts/.
@@ -16,15 +17,17 @@ import argparse
 import io
 import os
 import sys
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pymupdf
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT))
 
 import calendar_core  # noqa: E402
+from web.app import default_year  # noqa: E402
 
 WIDTH, HEIGHT = 1200, 630
 WALL = (0xE3 / 255, 0xE4 / 255, 0xE0 / 255)
@@ -40,11 +43,6 @@ SAMPLE_EVENTS = """\
 24-27oct  Conference
 31dec  New Year's Eve
 """
-
-
-def default_year(today: date) -> int:
-    """Same rule as web.app.default_year: next year from 1 October."""
-    return today.year + 1 if today.month >= 10 else today.year
 
 
 def render_calendar(year: int) -> bytes:

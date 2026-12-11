@@ -358,10 +358,11 @@ For high traffic, increase container replicas behind a load balancer.
 ### SEO Verification (if applicable)
 
 The page title, description and social tags name the year the form offers
-(next year from 1 October). `web/static/og-image.png` shows a fixed year:
-regenerate it each autumn with
-`uv run --no-project --with reportlab --with pymupdf python scripts/make_og_image.py`
-(fonts from `fonts/` or `$YGC_FONTS_DIR`) and commit it.
+(next year from 1 October). `web/static/og-image.png` shows a fixed year, so
+it must be regenerated after 1 October each year, when the default year moves
+on. Run
+`uv run --with pymupdf python scripts/make_og_image.py`
+(fonts from `fonts/` or `$YGC_FONTS_DIR`) and commit the new image.
 
 - [ ] Submit sitemap to Google Search Console
 - [ ] Test social media previews (Facebook Debugger)
