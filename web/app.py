@@ -781,8 +781,7 @@ INDEX_TEMPLATE_MTIME = INDEX_TEMPLATE_PATH.stat().st_mtime
 
 FONT_NOTICE = (
     '<p class="font-notice">No font with full Latin and Cyrillic coverage is '
-    "installed, so the PDF falls back to Helvetica. Run "
-    "<code>./fonts/download_fonts.sh</code> for the styles and Cyrillic.</p>"
+    "installed; run <code>./fonts/download_fonts.sh</code>.</p>"
 )
 
 

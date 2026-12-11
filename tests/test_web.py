@@ -633,6 +633,7 @@ def test_font_notice_holds_when_only_fonts_lacking_coverage_are_present():
     assert "bundled fonts are not installed" not in text
     assert "No font with full Latin and Cyrillic coverage is installed" in text
     assert "<code>./fonts/download_fonts.sh</code>" in text
+    assert "falls back to Helvetica" not in text  # a style may still use Prata
 
 
 def test_offered_fonts_hide_the_notice(client, monkeypatch):
