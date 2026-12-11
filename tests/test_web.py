@@ -2,6 +2,7 @@
 
 import logging
 import re
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -36,7 +37,7 @@ def test_should_serve_home_page(client):
 def test_should_have_no_inline_executable_script_on_home_page(client):
     html = client.get("/").text
     tags = re.findall(r"<script\b[^>]*>", html, flags=re.IGNORECASE)
-    assert '<script src="/static/app.js" defer>' in tags
+    assert f'<script src="/static/app.js?v={web_app.ASSET_VERSIONS["app.js"]}" defer>' in tags
     for tag in tags:
         assert "src=" in tag or 'type="application/ld+json"' in tag, tag
     assert not re.search(r"\son[a-z]+\s*=", html, flags=re.IGNORECASE)
@@ -392,7 +393,7 @@ def test_static_files_are_cached_for_a_day(client):
         assert_security_headers(response)
 
 
-def run_cache_middleware(path, status):
+def run_cache_middleware(path, status, query=b""):
     import anyio
     sent = []
 
@@ -406,7 +407,8 @@ def run_cache_middleware(path, status):
     async def send(message):
         sent.append(message)
 
-    scope = {"type": "http", "path": path, "method": "GET", "headers": []}
+    scope = {"type": "http", "path": path, "method": "GET", "headers": [],
+             "query_string": query}
     anyio.run(web_app.StaticCacheMiddleware(downstream), scope, receive, send)
     return dict(sent[0]["headers"]).get(b"cache-control")
 
@@ -430,6 +432,59 @@ def test_dot_dot_out_of_fonts_does_not_get_the_immutable_policy(path):
 @pytest.mark.parametrize("path", ["/static/../web/app.py", "/static/..%2fapp.py"])
 def test_dot_dot_out_of_static_gets_no_cache_control(path):
     assert run_cache_middleware(path, 200) is None
+
+
+HASHED_ASSETS = ("app.js", "preview.js", "site.css")
+YEAR_IMMUTABLE = b"public, max-age=31536000, immutable"
+ONE_DAY = b"public, max-age=86400"
+
+
+def current_hash(name):
+    import hashlib
+    data = (Path(web_app.STATIC_DIR) / name).read_bytes()
+    return hashlib.sha256(data).hexdigest()[:10]
+
+
+@pytest.mark.parametrize("name", HASHED_ASSETS)
+@pytest.mark.parametrize("status", [200, 304])
+def test_assets_asked_for_by_their_current_hash_are_immutable(name, status):
+    query = f"v={current_hash(name)}".encode()
+    assert run_cache_middleware(f"/static/{name}", status, query) == YEAR_IMMUTABLE
+
+
+@pytest.mark.parametrize("name", HASHED_ASSETS)
+@pytest.mark.parametrize("query", [b"", b"v=0123456789", b"v=", b"x=1"])
+def test_assets_without_their_current_hash_keep_the_one_day_policy(name, query):
+    assert run_cache_middleware(f"/static/{name}", 200, query) == ONE_DAY
+
+
+def test_the_pages_asset_links_are_served_as_immutable(client):
+    page = client.get("/").text
+    links = re.findall(r'(?:src|href)="(/static/(?:app|preview)\.js\?v=[^"]+|'
+                       r'/static/site\.css\?v=[^"]+)"', page)
+    assert len(links) == 3
+    for link in links:
+        response = client.get(link)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == YEAR_IMMUTABLE.decode(), link
+
+
+def test_a_hash_only_makes_its_own_file_immutable():
+    query = f"v={current_hash('app.js')}".encode()
+    assert run_cache_middleware("/static/preview.js", 200, query) == ONE_DAY
+    assert run_cache_middleware("/static/og-image.png", 200, query) == ONE_DAY
+
+
+@pytest.mark.parametrize("path", ["/static/fonts/../app.js", "/static/fonts/..%2fapp.js",
+                                  "/static/./app.js", "/static//app.js"])
+def test_unnormalised_asset_paths_never_get_the_immutable_policy(path):
+    query = f"v={current_hash('app.js')}".encode()
+    assert run_cache_middleware(path, 200, query) == ONE_DAY
+
+
+def test_a_missing_asset_with_a_hash_is_not_cached():
+    query = f"v={current_hash('app.js')}".encode()
+    assert run_cache_middleware("/static/app.js", 404, query) is None
 
 
 def test_missing_static_files_are_not_cached():

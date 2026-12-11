@@ -1,5 +1,6 @@
 """FastAPI web application for year grid calendar generator."""
 
+import hashlib
 import html
 import io
 import json
@@ -18,7 +19,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Iterable
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote
 
 import anyio
 import anyio.to_thread
@@ -395,14 +396,28 @@ STATIC_CACHE_CONTROL = "public, max-age=86400"
 # Web font files are rebuilt with the image and never edited in place.
 FONT_CACHE_CONTROL = "public, max-age=31536000, immutable"
 CACHEABLE_STATUSES = frozenset({200, 206, 304})
+# The page links these with ?v=<content hash>, so a new version is a new URL.
+HASHED_ASSETS = ("app.js", "preview.js", "site.css")
+ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable"
 
 
-def static_cache_policy(path: str) -> str | None:
-    """The Cache-Control policy for a request path, or None outside /static/.
+def content_hash(path: Path) -> str:
+    """The first 10 hex characters of the file's SHA-256."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:10]
+
+
+# Computed once, at import: the files ship with the image and are not edited.
+ASSET_VERSIONS = {name: content_hash(STATIC_DIR / name) for name in HASHED_ASSETS}
+
+
+def static_cache_policy(path: str, query: str = "") -> str | None:
+    """The Cache-Control policy for a request path and query, or None outside
+    /static/.
 
     Decided on the decoded, normalised path, so "/static/fonts/../app.js" or
     "/static/fonts/..%2fapp.js" is not mistaken for a font. A path with any
-    ".." segment never gets the immutable font policy.
+    ".." segment never gets the immutable font policy. A hashed asset is
+    immutable only at its plain path with v= its current hash.
     """
     decoded = unquote(path)
     normalised = posixpath.normpath(decoded)
@@ -410,6 +425,10 @@ def static_cache_policy(path: str) -> str | None:
         return None
     if ".." not in decoded.split("/") and normalised.startswith("/static/fonts/"):
         return FONT_CACHE_CONTROL
+    name = decoded.removeprefix("/static/")
+    if (decoded == normalised and name in ASSET_VERSIONS
+            and parse_qs(query).get("v") == [ASSET_VERSIONS[name]]):
+        return ASSET_CACHE_CONTROL
     return STATIC_CACHE_CONTROL
 
 
@@ -424,7 +443,8 @@ class StaticCacheMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path = scope.get("path", "") if scope["type"] == "http" else ""
-        policy = static_cache_policy(path)
+        query = scope.get("query_string", b"").decode("latin-1") if path else ""
+        policy = static_cache_policy(path, query)
         if policy is None:
             await self.app(scope, receive, send)
             return
@@ -825,6 +845,9 @@ def render_home_page(year: int) -> str:
             "max_year": MAX_YEAR,
             "max_event_lines": MAX_EVENT_LINES,
             "max_events_per_day": MAX_EVENTS_PER_DAY,
+            "site_css_version": ASSET_VERSIONS["site.css"],
+            "preview_js_version": ASSET_VERSIONS["preview.js"],
+            "app_js_version": ASSET_VERSIONS["app.js"],
         },
         markup={
             "font_notice": FONT_NOTICE if len(BUNDLED_FONTS) == 0 else "",

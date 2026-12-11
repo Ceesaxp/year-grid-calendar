@@ -37,7 +37,7 @@ def page(client):
     '<script type="application/ld+json">',
     '"@type": "WebApplication"',
     '<link rel="manifest" href="/static/manifest.json">',
-    '<link rel="stylesheet" href="/static/site.css">',
+    f'<link rel="stylesheet" href="/static/site.css?v={web_app.ASSET_VERSIONS["site.css"]}">',
     '<form class="controls" id="calendarForm" method="post" action="/generate" '
     'enctype="multipart/form-data"',
     '<input type="radio" name="style" value="clear" checked>',
@@ -47,14 +47,24 @@ def page(client):
     '<option value="Helvetica-Bold">Helvetica-Bold</option>',
     f"The first {web_app.MAX_EVENT_LINES} event lines are read, and each day keeps "
     f"up to {web_app.MAX_EVENTS_PER_DAY} events.",
-    '<script src="/static/preview.js" defer></script>',
-    '<script src="/static/app.js" defer></script>',
+    f'<script src="/static/preview.js?v={web_app.ASSET_VERSIONS["preview.js"]}" defer></script>',
+    f'<script src="/static/app.js?v={web_app.ASSET_VERSIONS["app.js"]}" defer></script>',
     '<button type="submit" class="download" id="download">Download A1 PDF</button>',
     '<p class="form-error" id="form-error" role="alert"></p>',
     "</html>",
 ])
 def test_home_page_keeps_key_fragments(page, fragment):
     assert fragment in page
+
+
+@pytest.mark.parametrize("name", ["app.js", "preview.js", "site.css"])
+def test_page_links_each_asset_by_its_content_hash(page, name):
+    import hashlib
+    static = Path(web_app.__file__).resolve().parent / "static"
+    digest = hashlib.sha256((static / name).read_bytes()).hexdigest()[:10]
+    assert web_app.ASSET_VERSIONS[name] == digest
+    links = re.findall(rf'(?:src|href)="(/static/{re.escape(name)}[^"]*)"', page)
+    assert links == [f"/static/{name}?v={digest}"]
 
 
 def test_home_page_has_no_unsubstituted_placeholders(page):
