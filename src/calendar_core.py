@@ -540,6 +540,38 @@ def _longest_fitting_prefix(word: str, width, max_width: float) -> str:
     return word[:lo]
 
 
+def event_lines(
+    labels: list[tuple[str, bool]], font: str, size: float, max_width: float,
+    max_lines: int = EVENT_MAX_LINES,
+) -> list[tuple[str, bool]]:
+    """Lay out a day's event labels, (text, muted) in file order, as
+    (line, muted) pairs within max_lines.
+
+    Each label starts on a new line and wraps (wrap_event) into the lines
+    left. If some labels would get no line at all, the last line becomes a
+    muted "+N more", N counting the labels not shown.
+    """
+    lines, shown = _fill_lines(labels, font, size, max_width, max_lines)
+    if shown == len(labels):
+        return lines
+    lines, shown = _fill_lines(labels, font, size, max_width, max_lines - 1)
+    return lines + [(f"+{len(labels) - shown} more", True)]
+
+
+def _fill_lines(labels, font, size, max_width, max_lines):
+    """Greedy layout of labels into max_lines; returns (lines, labels shown)."""
+    lines: list[tuple[str, bool]] = []
+    shown = 0
+    for text, muted in labels:
+        left = max_lines - len(lines)
+        if left <= 0:
+            break
+        wrapped = wrap_event(text, font, size, max_width, left)
+        lines += [(line, muted) for line in wrapped]
+        shown += bool(wrapped)
+    return lines, shown
+
+
 def cap_height(font: str) -> float:
     """Cap height of font per point of size (0.7 if the face does not say)."""
     face = pdfmetrics.getFont(font).face
@@ -687,12 +719,14 @@ def _draw_day(c, x, y, value, date_obj, is_gray, day_events: list[DayEvent],
     if day_events:
         c.setFillColor(WEEKEND_RED if not is_gray else DIMMED_RED)
         c.rect(x, y + CELL_HEIGHT - EVENT_BAR, CELL_WIDTH, EVENT_BAR, stroke=0, fill=1)
-        lines = wrap_event(day_events[0].text, fonts.regular, EVENT_SIZE,
-                           CELL_WIDTH - 2 * PADDING)
-        c.setFillColor(GRAY_50 if is_gray else TEXT)
+        labels = [(event.text, False) for event in day_events]
+        lines = event_lines(labels, fonts.regular, EVENT_SIZE, CELL_WIDTH - 2 * PADDING)
+        text_color = GRAY_50 if is_gray else TEXT
+        muted_color = LIGHT_GREY if is_gray else GRAPHITE
         c.setFont(fonts.regular, EVENT_SIZE)
         line_y = baseline - DAY_SIZE * 0.35 - EVENT_LEADING
-        for line in lines:
+        for line, muted in lines:
+            c.setFillColor(muted_color if muted else text_color)
             c.drawString(x + PADDING, line_y, line)
             free_top = line_y - 0.3 * EVENT_SIZE
             line_y -= EVENT_LEADING

@@ -438,6 +438,68 @@ def test_wrap_cost_is_bounded_whatever_the_input(measured, text):
     assert measured["chars"] <= 20 * cap
 
 
+# --- several events in one day -----------------------------------------------
+
+CELL_TEXT_WIDTH = calendar_core.CELL_WIDTH - 2 * calendar_core.PADDING
+
+
+def lay_out(*labels):
+    """event_lines for (text, muted) labels in a day cell at A1, Helvetica 8."""
+    return calendar_core.event_lines(list(labels), FONT, SIZE, CELL_TEXT_WIDTH)
+
+
+def test_each_event_starts_on_a_new_line():
+    assert lay_out(("Dentist", False), ("Gym", False)) == [
+        ("Dentist", False), ("Gym", False)]
+
+
+def test_three_one_line_events_fill_the_budget_without_a_more_line():
+    assert [t for t, _ in lay_out(("a", False), ("b", False), ("c", False))] == ["a", "b", "c"]
+
+
+def test_events_that_do_not_fit_become_a_muted_more_line():
+    labels = [(f"Event {i}", False) for i in range(5)]
+    assert lay_out(*labels) == [("Event 0", False), ("Event 1", False), ("+3 more", True)]
+
+
+def test_a_long_first_event_is_cut_to_leave_room_for_the_more_line():
+    lines = lay_out((LONG_EVENT, False), ("Gym", False))
+    assert len(lines) == 3
+    assert lines[1][0].endswith("…")
+    assert lines[2] == ("+1 more", True)
+
+
+def test_a_later_event_wraps_in_what_is_left_of_the_budget():
+    lines = lay_out(("Dentist", False), (LONG_EVENT, False))
+    assert lines[0] == ("Dentist", False)
+    assert len(lines) == 3
+    assert lines[2][0].endswith("…")
+    assert not any(t.startswith("+") for t, _ in lines)
+
+
+def test_each_line_keeps_its_event_muted_flag():
+    assert lay_out(("a", True), ("b", False)) == [("a", True), ("b", False)]
+
+
+def test_day_with_two_events_draws_both(drawn):
+    render(events={(3, 10): [DayEvent("Dentist"), DayEvent("Gym")]})
+    texts = [a[2] for a in drawn["drawString"]]
+    assert "Dentist" in texts and "Gym" in texts
+
+
+def test_more_line_is_graphite_on_this_year_and_light_grey_on_next_year(drawn):
+    five = [DayEvent(f"Event {i}") for i in range(5)]
+    render(events={(1, 10): five})  # 10 Jan 2027 and grey 10 Jan 2028
+    colours = [colour for text, colour in drawn["_fill"] if text == "+3 more"]
+    assert colours == [calendar_core.GRAPHITE, calendar_core.LIGHT_GREY]
+
+
+def test_only_one_bar_per_day_whatever_its_event_count(drawn):
+    render(events={(3, 10): [DayEvent(f"Event {i}") for i in range(5)]})
+    bars = [a for a in drawn.get("rect", []) if a[3] == pytest.approx(calendar_core.EVENT_BAR)]
+    assert len(bars) == 1
+
+
 # --- title -------------------------------------------------------------------
 
 
