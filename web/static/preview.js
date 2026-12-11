@@ -523,8 +523,7 @@
     });
     $("zoom").addEventListener("click", (e) => {
       const on = sheet.classList.toggle("zoomed");
-      e.currentTarget.setAttribute("aria-pressed", String(on));
-      e.currentTarget.textContent = on ? "Fit to width" : "Zoom in";
+      e.currentTarget.setAttribute("aria-pressed", String(on)); // the label stays "Zoom in"
     });
     // Widths change once the web fonts arrive.
     if (document.fonts) {

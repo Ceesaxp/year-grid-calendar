@@ -432,3 +432,24 @@ def test_scripts_never_use_inner_html_or_alert(script):
     source = (STATIC / script).read_text(encoding="utf-8")
     assert "innerHTML" not in source and "outerHTML" not in source
     assert "insertAdjacentHTML" not in source and "alert(" not in source
+
+
+# --- accessibility of the controls ------------------------------------------------
+
+
+def site_css():
+    return (STATIC / "site.css").read_text(encoding="utf-8")
+
+
+def css_rules(selector_pattern):
+    """Bodies of the rules whose selector list matches selector_pattern."""
+    return [body for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", site_css())
+            if re.search(selector_pattern, selectors)]
+
+
+def test_zoom_button_keeps_one_label_and_shows_its_state_by_style(page):
+    assert re.search(r'<button type="button" class="text-button" id="zoom" '
+                     r'aria-pressed="false">Zoom in</button>', page)
+    preview = (STATIC / "preview.js").read_text(encoding="utf-8")
+    assert "Fit to width" not in preview
+    assert css_rules(r'#zoom\[aria-pressed="true"\]')

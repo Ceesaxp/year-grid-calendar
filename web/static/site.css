@@ -189,6 +189,12 @@ a { color: inherit; text-underline-offset: 0.18em; }
   display: flex; gap: 1rem; align-items: baseline; justify-content: space-between;
   color: var(--graphite); font-size: 0.9375rem;
 }
+/* a toggle: one label, the pressed state shown as an inked, boxed button */
+#zoom { padding: 0.1rem 0.45rem; border: 1px solid transparent; border-radius: 2px; }
+#zoom[aria-pressed="true"] {
+  color: var(--sheet); background: var(--ink); border-color: var(--ink);
+  text-decoration: none;
+}
 
 /* ---------- Controls ---------- */
 .controls { display: flex; flex-direction: column; gap: 1.25rem; }
