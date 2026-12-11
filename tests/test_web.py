@@ -254,14 +254,12 @@ def test_should_still_validate_custom_fonts_against_allowlist(client, captured):
 
 def test_home_page_offers_style_and_paper_with_fonts_tucked_in_details(client):
     html = client.get("/").text
-    style_select = re.search(r'<select id="style" name="style">(.*?)</select>', html, re.S)
-    assert style_select
-    values = re.findall(r'<option value="([^"]*)"', style_select[1])
+    values = re.findall(r'<input type="radio" name="style" value="([^"]*)"', html)
     assert values == ["clear", "compact", "classic", "modern", "neutral"]
-    assert "Clear" in style_select[1] and "PT Sans" in style_select[1]
-    paper_select = re.search(r'<select id="paper" name="paper">(.*?)</select>', html, re.S)
-    assert re.findall(r'<option value="([^"]*)"', paper_select[1]) == ["A1", "A2", "A3"]
-    details = re.search(r"<details\b.*?</details>", html, re.S)[0]
+    assert "Clear" in html and "PT Sans" in html
+    papers = re.findall(r'<input type="radio" name="paper" value="([^"]*)"', html)
+    assert papers == ["A1", "A2", "A3"]
+    details = re.search(r'<details class="advanced">.*?</details>', html, re.S)[0]
     assert "Custom fonts" in details
     for name in ("font", "bold_font", "title_font"):
         select = re.search(rf'<select id="{name}" name="{name}">(.*?)</select>', details, re.S)
@@ -272,11 +270,12 @@ def test_home_page_offers_style_and_paper_with_fonts_tucked_in_details(client):
 
 def test_home_page_form_has_an_events_textarea_next_to_the_file_input(client):
     html = client.get("/").text
-    form = re.search(r'<form id="calendarForm".*?</form>', html, re.S)[0]
+    form = re.search(r'<form\b[^>]*id="calendarForm".*?</form>', html, re.S)[0]
     textarea = re.search(r'<textarea id="events_text" name="events_text"[^>]*>', form)
     assert textarea
     assert form.index('name="events_text"') < form.index('name="events_file"')
-    assert "10-24jul" in form  # the help shows the range form
+    events_format = re.search(r'<section id="events-format".*?</section>', html, re.S)[0]
+    assert "28-30sep" in events_format  # the help shows the short range form
 
 
 @pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])

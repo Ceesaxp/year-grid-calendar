@@ -6,6 +6,7 @@ import re
 import string
 import struct
 from datetime import date
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -36,16 +37,20 @@ def page(client):
     '<script type="application/ld+json">',
     '"@type": "WebApplication"',
     '<link rel="manifest" href="/static/manifest.json">',
-    "* { margin: 0; padding: 0; box-sizing: border-box; }",
-    "@keyframes spin {",
-    '<form id="calendarForm" method="post" enctype="multipart/form-data"',
-    '<option value="clear" selected>',
-    '<option value="A1" selected>A1</option>',
+    '<link rel="stylesheet" href="/static/site.css">',
+    '<form class="controls" id="calendarForm" method="post" action="/generate" '
+    'enctype="multipart/form-data"',
+    '<input type="radio" name="style" value="clear" checked>',
+    '<input type="radio" name="paper" value="A1" checked>',
     '<option value="" selected>Style default</option>',
     '<option value="Helvetica">Helvetica</option>',
     '<option value="Helvetica-Bold">Helvetica-Bold</option>',
-    f"Up to {web_app.MAX_EVENT_LINES} lines and {web_app.MAX_EVENTS_PER_DAY} events per day.",
+    f"The first {web_app.MAX_EVENT_LINES} event lines are read, and each day keeps "
+    f"up to {web_app.MAX_EVENTS_PER_DAY} events.",
+    '<script src="/static/preview.js" defer></script>',
     '<script src="/static/app.js" defer></script>',
+    '<button type="submit" class="download" id="download">Download A1 PDF</button>',
+    '<p class="form-error" id="form-error" role="alert"></p>',
     "</html>",
 ])
 def test_home_page_keeps_key_fragments(page, fragment):
@@ -133,7 +138,11 @@ def test_home_page_uses_default_year_in_form_and_heading(client, frozen_today):
     assert 'value="2031"' in year_input
     assert f'min="{web_app.MIN_YEAR}"' in year_input
     assert f'max="{web_app.MAX_YEAR}"' in year_input
-    assert "2031" in re.search(r"<h1>.*?</h1>", page, re.S)[0]
+    h1 = re.search(r"<h1\b[^>]*>(.*?)</h1>", page, re.S)[1]
+    assert re.sub(r"<[^>]+>", "", h1) == "The whole of 2031 on one sheet"
+    assert 'placeholder="2031"' in re.search(r'<input type="text" id="title"[^>]*>', page)[0]
+    assert re.findall(r"<span class=\"style-sample\" data-title-sample>([^<]*)</span>",
+                      page) == ["2031"] * 5
 
 
 def test_generate_uses_default_year_when_year_is_omitted(client, frozen_today, monkeypatch):
@@ -254,3 +263,144 @@ def test_only_inline_scripts_are_json_ld_and_there_are_no_event_handlers(seo_pag
     inline = [t for t in tags if "src=" not in t]
     assert inline == ['<script type="application/ld+json">'] * 2
     assert not re.search(r"\son[a-z]+\s*=", seo_page, flags=re.IGNORECASE)
+
+
+# --- server-rendered parts of the redesigned page --------------------------------
+
+
+def test_style_tiles_are_radios_with_label_description_and_title_sample():
+    tiles = web_app.generate_style_tiles("2031")
+    found = re.findall(
+        r'<label class="style-option" data-key="([a-z]+)">\s*'
+        r'<input type="radio" name="style" value="\1"( checked)?>\s*'
+        r'<span class="style-sample" data-title-sample>2031</span>\s*'
+        r'<span class="style-name">([^<]+)</span>\s*'
+        r'<span class="style-note">([^<]+)</span>\s*</label>', tiles)
+    assert [(k, checked, name, html.unescape(note)) for k, checked, name, note in found] == [
+        (s.key, " checked" if s.key == web_app.DEFAULT_STYLE else "", s.label, s.description)
+        for s in web_app.STYLES.values()
+    ]
+
+
+def test_style_tiles_escape_every_value():
+    evil = web_app.PrintStyle('k"><b>', "<i>L</i>", "D & <s>", "r", "b", "t")
+    tiles = web_app.generate_style_tiles("<script>", styles=[evil], selected="")
+    assert "<b>" not in tiles and "<i>" not in tiles and "<s>" not in tiles
+    assert "<script>" not in tiles
+    assert "&lt;i&gt;L&lt;/i&gt;" in tiles and "D &amp; &lt;s&gt;" in tiles
+
+
+def test_paper_choices_are_radios_for_each_size_with_a1_checked():
+    choices = web_app.generate_paper_choices()
+    assert re.findall(
+        r'<label><input type="radio" name="paper" value="(A\d)"( checked)?>'
+        r'<span>\1</span></label>', choices) == [("A1", " checked"), ("A2", ""), ("A3", "")]
+
+
+def test_faq_details_render_each_question_and_answer_escaped():
+    out = web_app.generate_faq_details((("Q <1>?", "A & <b>"), ("Q2", "A2")))
+    assert re.findall(r"<details>\s*<summary>(.*?)</summary>\s*<p>(.*?)</p>\s*</details>",
+                      out) == [("Q &lt;1&gt;?", "A &amp; &lt;b&gt;"), ("Q2", "A2")]
+
+
+# --- the redesigned page ---------------------------------------------------------
+
+STATIC = Path(web_app.__file__).resolve().parent / "static"
+GENERATE_FIELDS = ("year", "title", "style", "paper", "notes", "week_numbers",
+                   "events_text", "events_file", "font", "bold_font", "title_font")
+
+
+def form_of(page):
+    return re.search(r'<form\b[^>]*id="calendarForm".*?</form>', page, re.S)[0]
+
+
+def test_form_has_every_generate_field_and_no_other(page):
+    names = set(re.findall(r'\sname="([^"]+)"', form_of(page)))
+    assert names == set(GENERATE_FIELDS)
+
+
+def test_form_offers_the_notes_modes_and_week_numbers_checkbox(page):
+    form = form_of(page)
+    assert re.findall(r'name="notes" value="([a-z]+)"', form) == ["lines", "dots", "none"]
+    assert re.search(r'<input type="checkbox" name="week_numbers" id="week_numbers" '
+                     r'value="on">', form)
+
+
+def test_page_shows_five_style_tiles_in_order(page):
+    keys = re.findall(r'<label class="style-option" data-key="([a-z]+)">', page)
+    assert keys == list(web_app.STYLES)
+    assert len(keys) == 5
+
+
+def test_faq_on_the_page_matches_the_json_ld(page):
+    section = re.search(r'<section id="faq".*?</section>', page, re.S)[0]
+    shown = re.findall(r"<details>\s*<summary>(.*?)</summary>\s*<p>(.*?)</p>\s*</details>",
+                       section)
+    (faq,) = [b for b in json_ld_blocks(page) if b["@type"] == "FAQPage"]
+    pairs = [(q["name"], q["acceptedAnswer"]["text"]) for q in faq["mainEntity"]]
+    assert [(html.unescape(q), html.unescape(a)) for q, a in shown] == pairs
+    assert pairs == list(web_app.FAQ)
+
+
+def test_page_has_no_inline_styles_and_no_old_design(page):
+    assert not re.search(r"\sstyle\s*=", page, re.I)
+    assert "<style" not in page
+    assert "#667eea" not in page and "📅" not in page and "💡" not in page
+
+
+def test_file_input_is_hidden_and_opened_by_a_text_button(page):
+    form = form_of(page)
+    file_input = re.search(r'<input type="file"[^>]*>', form)[0]
+    assert 'name="events_file"' in file_input and 'tabindex="-1"' in file_input
+    assert 'class="visually-hidden"' in file_input
+    assert re.search(r'<button type="button" class="text-button" id="events-upload">'
+                     r'upload a \.txt file</button>', form)
+    assert re.search(r'<button type="button" class="text-button" id="file-remove">'
+                     r'Remove</button>', form)
+
+
+def test_default_events_show_a_range_and_cyrillic_and_nothing_personal(page):
+    text = html.unescape(re.search(r'<textarea id="events_text"[^>]*>(.*?)</textarea>',
+                                   page, re.S)[1])
+    lines = text.splitlines()
+    assert "10jul-24jul  Vacation" in lines
+    assert "08mar  Международный женский день" in lines
+    assert "Dad" not in text
+    assert len(web_app.parse_events_text(text, 2027)) == 5 + 15
+
+
+def test_custom_fonts_stay_in_an_advanced_details_in_the_form(page):
+    details = re.search(r'<details class="advanced">.*?</details>', form_of(page), re.S)[0]
+    assert "Advanced: Custom fonts" in details
+    for name in ("font", "bold_font", "title_font"):
+        assert re.search(rf'<select id="{name}" name="{name}">', details), name
+
+
+def font_face_urls():
+    css = (STATIC / "site.css").read_text(encoding="utf-8")
+    faces = re.findall(r"@font-face\s*{[^}]*}", css)
+    assert faces
+    assert all("font-display: swap" in f for f in faces)
+    assert not any("italic" in f for f in faces)
+    return [u for f in faces for u in re.findall(r'url\("([^"]+)"\)', f)]
+
+
+def test_every_font_face_url_is_a_woff2_that_build_webfonts_makes():
+    from web import build_webfonts
+    built = {f"/static/fonts/{Path(n).stem}.woff2" for n in build_webfonts.listed_ttfs()}
+    urls = font_face_urls()
+    assert urls and set(urls) <= built
+
+
+def test_page_loads_no_external_resources(page):
+    for url in re.findall(r'(?:src|href)="([^"]+)"', page):
+        assert url.startswith(("/", "#", web_app.BASE_URL)), url
+    css = (STATIC / "site.css").read_text(encoding="utf-8")
+    assert "http" not in css and "@import" not in css
+
+
+@pytest.mark.parametrize("script", ["preview.js", "app.js"])
+def test_scripts_never_use_inner_html_or_alert(script):
+    source = (STATIC / script).read_text(encoding="utf-8")
+    assert "innerHTML" not in source and "outerHTML" not in source
+    assert "insertAdjacentHTML" not in source and "alert(" not in source
