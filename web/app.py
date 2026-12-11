@@ -711,34 +711,28 @@ def generate_faq_details(faq: tuple[tuple[str, str], ...]) -> str:
     )
 
 
-def generate_font_options(selected=None):
-    """Generate HTML options for a custom regular font select."""
+def font_select_options(fonts, selected=None):
+    """HTML options for a custom font select: "Style default", then each font."""
     options = [STYLE_DEFAULT_OPTION]
-
-    # Group fonts by family
-    regular_fonts = [f for f in ALL_FONTS if "Bold" not in f and "Italic" not in f]
-
-    for font in regular_fonts:
+    for font in fonts:
         sel = " selected" if font == selected else ""
         options.append(f'<option value="{html.escape(font)}"{sel}>{html.escape(font)}</option>')
-
     return "\n".join(options)
+
+
+def generate_font_options(selected=None):
+    """Generate HTML options for a custom regular font select."""
+    regular_fonts = [f for f in ALL_FONTS if "Bold" not in f and "Italic" not in f]
+    return font_select_options(regular_fonts, selected)
 
 
 def generate_bold_font_options(selected=None):
     """Generate HTML options for a custom bold or title font select."""
-    options = [STYLE_DEFAULT_OPTION]
-
     # Prefer bold variants
     bold_fonts = [f for f in ALL_FONTS if "Bold" in f]
     if not bold_fonts:
         bold_fonts = [f for f in ALL_FONTS if "Bold" not in f and "Italic" not in f]
-
-    for font in bold_fonts:
-        sel = " selected" if font == selected else ""
-        options.append(f'<option value="{html.escape(font)}"{sel}>{html.escape(font)}</option>')
-
-    return "\n".join(options)
+    return font_select_options(bold_fonts, selected)
 
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
