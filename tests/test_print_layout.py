@@ -500,6 +500,88 @@ def test_only_one_bar_per_day_whatever_its_event_count(drawn):
     assert len(bars) == 1
 
 
+# --- date ranges -------------------------------------------------------------
+
+
+def test_first_day_indices_are_the_first_day_cell_of_each_row():
+    cells = calendar_core.generate_calendar_cells(2027, {})
+    firsts = calendar_core.first_day_indices(cells)
+    assert len(firsts) == calendar_core.ROWS
+    assert 31 in firsts and cells[31][2].day == 31  # 31 Jan in column 0
+    assert 63 in firsts and cells[62][1] == "MAR"   # 1 Mar, behind MAR in column 0
+    assert all(cells[i][0] == "day" and i % calendar_core.COLS <= 1 for i in firsts)
+
+
+def test_range_label_shows_on_its_start_day_and_repeats_muted_at_a_row_start():
+    trip = calendar_core.DayEvent("Trip", 1, "start")
+    gym = DayEvent("Gym")
+    assert calendar_core.event_labels([gym, trip], first_in_row=False) == [
+        ("Gym", False), ("Trip", False)]
+    for pos in ("mid", "end"):
+        cont = calendar_core.DayEvent("Trip", 1, pos)
+        assert calendar_core.event_labels([cont, gym], first_in_row=False) == [("Gym", False)]
+        assert calendar_core.event_labels([cont, gym], first_in_row=True) == [
+            ("Trip", True), ("Gym", False)]
+
+
+def range_events(text, year=2027):
+    return calendar_core.parse_events_text(text, year)
+
+
+def drawn_texts(drawn, text):
+    """(x, y, fill) of every drawString of text."""
+    xys = [(a[0], a[1]) for a in drawn["drawString"] if a[2] == text]
+    fills = [f for t, f in drawn["_fill"] if t == text]
+    return [(x, y, f) for (x, y), f in zip(xys, fills)]
+
+
+def day_origin(month, day, year=2027):
+    cells = calendar_core.generate_calendar_cells(year, {})
+    index = next(i for i, c in enumerate(cells) if c[0] == "day" and not c[3]
+                 and (c[2].month, c[2].day) == (month, day))
+    return calendar_core._cell_origin(index)
+
+
+def test_range_in_one_row_draws_one_label_and_an_unbroken_bar(drawn):
+    render(events=range_events("10-24jul  Vacation\n"))
+    labels = drawn_texts(drawn, "Vacation")
+    assert len(labels) == 1
+    x, _ = day_origin(7, 10)
+    assert labels[0][0] == pytest.approx(x + calendar_core.PADDING)
+    assert labels[0][2] == calendar_core.TEXT
+    bars = sorted(a for a in drawn["rect"] if a[3] == pytest.approx(calendar_core.EVENT_BAR))
+    assert len(bars) == 15
+    for left, right in zip(bars, bars[1:]):
+        assert right[0] == pytest.approx(left[0] + left[2])  # flush, no gap
+        assert right[1] == pytest.approx(left[1])
+
+
+def test_range_wrapping_to_a_new_row_repeats_its_label_in_graphite(drawn):
+    render(events=range_events("28jan-03feb  Ski trip\n"))
+    labels = drawn_texts(drawn, "Ski trip")
+    starts = [day_origin(1, 28), day_origin(1, 31)]  # 31 Jan is in column 0
+    assert [(x, f) for x, _, f in labels] == [
+        (pytest.approx(starts[0][0] + calendar_core.PADDING), calendar_core.TEXT),
+        (pytest.approx(starts[1][0] + calendar_core.PADDING), calendar_core.GRAPHITE)]
+
+
+def test_range_continuing_behind_the_mar_marker_repeats_its_label(drawn):
+    render(events=range_events("26feb-03mar  Ski trip\n"))
+    labels = drawn_texts(drawn, "Ski trip")
+    x, _ = day_origin(3, 1)
+    assert len(labels) == 2
+    assert labels[1][0] == pytest.approx(x + calendar_core.PADDING)
+    assert labels[1][2] == calendar_core.GRAPHITE
+
+
+def test_middle_range_days_keep_all_note_rows_and_show_no_more_line(drawn):
+    busy_mid_day = "15jul  Dentist\n15jul  Gym\n15jul  Swim\n"
+    render(notes="lines", events=range_events("10-24jul  Vacation\n" + busy_mid_day))
+    assert not [a for a in drawn["drawString"] if a[2].startswith("+")]
+    counts = [len(segments) for (segments,) in drawn["lines"][:-2]]
+    assert counts == [3] * day_cell_count()
+
+
 # --- title -------------------------------------------------------------------
 
 

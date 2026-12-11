@@ -540,6 +540,22 @@ def _longest_fitting_prefix(word: str, width, max_width: float) -> str:
     return word[:lo]
 
 
+def event_labels(day_events: list[DayEvent], first_in_row: bool) -> list[tuple[str, bool]]:
+    """The (text, muted) labels a day shows, in file order.
+
+    One-day events and range starts show their text. A range's later days show
+    nothing, except on the first day of a grid row, where the band starts
+    again and its text repeats muted.
+    """
+    labels = []
+    for event in day_events:
+        if event.pos in ("single", "start"):
+            labels.append((event.text, False))
+        elif first_in_row:
+            labels.append((event.text, True))
+    return labels
+
+
 def event_lines(
     labels: list[tuple[str, bool]], font: str, size: float, max_width: float,
     max_lines: int = EVENT_MAX_LINES,
@@ -729,7 +745,7 @@ def _draw_day(c, x, y, value, date_obj, is_gray, day_events: list[DayEvent],
     if day_events:
         c.setFillColor(WEEKEND_RED if not is_gray else DIMMED_RED)
         c.rect(x, y + CELL_HEIGHT - EVENT_BAR, CELL_WIDTH, EVENT_BAR, stroke=0, fill=1)
-        labels = [(event.text, False) for event in day_events]
+        labels = event_labels(day_events, first_in_row)
         lines = event_lines(labels, fonts.regular, EVENT_SIZE, CELL_WIDTH - 2 * PADDING)
         text_color = GRAY_50 if is_gray else TEXT
         muted_color = LIGHT_GREY if is_gray else GRAPHITE
