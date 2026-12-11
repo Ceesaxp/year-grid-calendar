@@ -654,6 +654,16 @@ def validate_events_text(text: str) -> None:
 
 STYLE_DEFAULT_OPTION = '<option value="" selected>Style default</option>'
 
+# Page copy for the style tiles, approved with the site mock-up. The longer
+# PrintStyle.description stays for the CLI and other callers.
+STYLE_NOTES: dict[str, str] = {
+    "clear": "Easiest to read from across the room.",
+    "compact": "Narrow letters, so longer events fit.",
+    "classic": "Serif type, like a printed almanac.",
+    "modern": "A heavy poster title over technical text.",
+    "neutral": "Plain and even, no strong character.",
+}
+
 
 def generate_style_tiles(
     sample: str,
@@ -662,7 +672,7 @@ def generate_style_tiles(
 ) -> str:
     """HTML radio tiles for the print styles: a title sample (the preview
     script keeps it in step with the Title field), the label and a one-line
-    description."""
+    note (STYLE_NOTES, else the style's description)."""
     sample_html = html.escape(sample)
     return "\n".join(
         f'<label class="style-option" data-key="{html.escape(s.key)}">\n'
@@ -670,7 +680,7 @@ def generate_style_tiles(
         f'{" checked" if s.key == selected else ""}>\n'
         f'  <span class="style-sample" data-title-sample>{sample_html}</span>\n'
         f'  <span class="style-name">{html.escape(s.label)}</span>\n'
-        f'  <span class="style-note">{html.escape(s.description)}</span>\n'
+        f'  <span class="style-note">{html.escape(STYLE_NOTES.get(s.key, s.description))}</span>\n'
         f"</label>"
         for s in styles
     )

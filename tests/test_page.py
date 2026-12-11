@@ -287,9 +287,27 @@ def test_style_tiles_are_radios_with_label_description_and_title_sample():
         r'<span class="style-name">([^<]+)</span>\s*'
         r'<span class="style-note">([^<]+)</span>\s*</label>', tiles)
     assert [(k, checked, name, html.unescape(note)) for k, checked, name, note in found] == [
-        (s.key, " checked" if s.key == web_app.DEFAULT_STYLE else "", s.label, s.description)
+        (s.key, " checked" if s.key == web_app.DEFAULT_STYLE else "", s.label,
+         web_app.STYLE_NOTES[s.key])
         for s in web_app.STYLES.values()
     ]
+
+
+def test_every_style_has_a_short_page_note():
+    assert set(web_app.STYLE_NOTES) == set(web_app.STYLES)
+    assert web_app.STYLE_NOTES == {
+        "clear": "Easiest to read from across the room.",
+        "compact": "Narrow letters, so longer events fit.",
+        "classic": "Serif type, like a printed almanac.",
+        "modern": "A heavy poster title over technical text.",
+        "neutral": "Plain and even, no strong character.",
+    }
+
+
+def test_a_style_without_a_page_note_shows_its_description():
+    other = web_app.PrintStyle("other", "Other", "Its own description", "r", "b", "t")
+    tiles = web_app.generate_style_tiles("2031", styles=[other], selected="")
+    assert '<span class="style-note">Its own description</span>' in tiles
 
 
 def test_style_tiles_escape_every_value():
