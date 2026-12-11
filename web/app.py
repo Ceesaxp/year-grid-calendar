@@ -1,5 +1,6 @@
 """FastAPI web application for year grid calendar generator."""
 
+import html
 import io
 import logging
 import math
@@ -8,6 +9,7 @@ import sys
 import time
 from collections import deque
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 import anyio
@@ -32,7 +34,15 @@ logger = logging.getLogger(__name__)
 # Add src directory to path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from calendar_core import create_calendar_pdf, parse_events_text, setup_fonts
+from calendar_core import (
+    PAPER_SIZES,
+    RenderOptions,
+    create_calendar_pdf,
+    parse_events_text,
+    setup_style,
+    with_font_overrides,
+)
+from styles import DEFAULT_STYLE, STYLES
 
 
 def log_startup_banner() -> None:
@@ -454,6 +464,40 @@ def validate_font(font_name: str, font_type: str = "font") -> str:
     return font_name
 
 
+@dataclass(frozen=True)
+class FontOverrides:
+    """Custom fonts replacing a style's faces; None keeps the style's face."""
+
+    regular: str | None = None
+    bold: str | None = None
+    title: str | None = None
+
+
+def validate_optional_font(font_name: str, font_type: str) -> str | None:
+    """A custom font override: None when left blank, else an allowed font name."""
+    if not font_name:
+        return None
+    return validate_font(font_name, font_type)
+
+
+def validate_style(style: str) -> str:
+    """Return style if it names a print style; 400 with a fixed message otherwise."""
+    if style not in STYLES:
+        raise HTTPException(
+            status_code=400, detail="Unknown style; choose one of the listed styles."
+        )
+    return style
+
+
+def validate_paper(paper: str) -> str:
+    """Return paper if it is a supported size; 400 with a fixed message otherwise."""
+    if paper not in PAPER_SIZES:
+        raise HTTPException(
+            status_code=400, detail="Unknown paper size; choose A1, A2 or A3."
+        )
+    return paper
+
+
 def validate_events_file(file: UploadFile) -> None:
     """Validate uploaded events file.
 
@@ -482,9 +526,29 @@ def validate_events_file(file: UploadFile) -> None:
     # File size will be checked during read
 
 
+STYLE_DEFAULT_OPTION = '<option value="" selected>Style default</option>'
+
+
+def generate_style_options(selected: str = DEFAULT_STYLE) -> str:
+    """HTML options for the print style select: label and a one-line description."""
+    return "\n".join(
+        f'<option value="{s.key}"{" selected" if s.key == selected else ""}>'
+        f"{html.escape(s.label)}: {html.escape(s.description)}</option>"
+        for s in STYLES.values()
+    )
+
+
+def generate_paper_options(selected: str = "A1") -> str:
+    """HTML options for the paper size select."""
+    return "\n".join(
+        f'<option value="{p}"{" selected" if p == selected else ""}>{p}</option>'
+        for p in PAPER_SIZES
+    )
+
+
 def generate_font_options(selected=None):
-    """Generate HTML options for font select."""
-    options = []
+    """Generate HTML options for a custom regular font select."""
+    options = [STYLE_DEFAULT_OPTION]
 
     # Group fonts by family
     regular_fonts = [f for f in ALL_FONTS if "Bold" not in f and "Italic" not in f]
@@ -497,8 +561,8 @@ def generate_font_options(selected=None):
 
 
 def generate_bold_font_options(selected=None):
-    """Generate HTML options for bold font select."""
-    options = []
+    """Generate HTML options for a custom bold or title font select."""
+    options = [STYLE_DEFAULT_OPTION]
 
     # Prefer bold variants
     bold_fonts = [f for f in ALL_FONTS if "Bold" in f]
@@ -526,15 +590,11 @@ async def home():
     See SEO_IMPROVEMENTS.md for complete documentation.
     """
 
-    regular_options = generate_font_options(
-        "NotoSans-Regular" if "NotoSans-Regular" in ALL_FONTS else "Helvetica"
-    )
-    bold_options = generate_bold_font_options(
-        "NotoSans-Bold" if "NotoSans-Bold" in ALL_FONTS else "Helvetica-Bold"
-    )
-    title_options = generate_bold_font_options(
-        "Montserrat-Bold" if "Montserrat-Bold" in ALL_FONTS else "Helvetica-Bold"
-    )
+    style_options = generate_style_options()
+    paper_options = generate_paper_options()
+    regular_options = generate_font_options()
+    bold_options = generate_bold_font_options()
+    title_options = generate_bold_font_options()
 
     return f"""
     <!DOCTYPE html>
@@ -761,25 +821,43 @@ async def home():
                 </div>
 
                 <div class="form-group">
-                    <label for="font">Regular Font</label>
-                    <select id="font" name="font">
-                        {regular_options}
+                    <label for="style">Style</label>
+                    <select id="style" name="style">
+                        {style_options}
                     </select>
                 </div>
 
                 <div class="form-group">
-                    <label for="bold_font">Bold Font</label>
-                    <select id="bold_font" name="bold_font">
-                        {bold_options}
+                    <label for="paper">Paper</label>
+                    <select id="paper" name="paper">
+                        {paper_options}
                     </select>
                 </div>
 
-                <div class="form-group">
-                    <label for="title_font">Title Font</label>
-                    <select id="title_font" name="title_font">
-                        {title_options}
-                    </select>
-                </div>
+                <details class="form-group">
+                    <summary>Advanced: Custom fonts</summary>
+
+                    <div class="form-group">
+                        <label for="font">Regular Font</label>
+                        <select id="font" name="font">
+                            {regular_options}
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="bold_font">Bold Font</label>
+                        <select id="bold_font" name="bold_font">
+                            {bold_options}
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="title_font">Title Font</label>
+                        <select id="title_font" name="title_font">
+                            {title_options}
+                        </select>
+                    </div>
+                </details>
 
                 <div class="form-group">
                     <label for="events_file">Events File (optional)</label>
@@ -812,20 +890,30 @@ async def home():
 async def generate_calendar(
     year: int = Form(2026),
     title: str = Form(""),
-    font: str = Form("Helvetica"),
-    bold_font: str = Form("Helvetica-Bold"),
-    title_font: str = Form("Helvetica-Bold"),
+    style: str = Form(DEFAULT_STYLE),
+    paper: str = Form("A1"),
+    font: str = Form(""),
+    bold_font: str = Form(""),
+    title_font: str = Form(""),
     events_file: UploadFile = File(None),
 ):
-    """Generate calendar PDF with the provided parameters."""
+    """Generate calendar PDF with the provided parameters.
+
+    font, bold_font and title_font are optional custom overrides of the
+    style's faces; blank means "use the style's face".
+    """
 
     try:
         # Validate inputs
         year = validate_year(year)
         title = sanitize_title(title)
-        font = validate_font(font, "regular font")
-        bold_font = validate_font(bold_font, "bold font")
-        title_font = validate_font(title_font, "title font")
+        style = validate_style(style)
+        paper = validate_paper(paper)
+        overrides = FontOverrides(
+            regular=validate_optional_font(font, "regular font"),
+            bold=validate_optional_font(bold_font, "bold font"),
+            title=validate_optional_font(title_font, "title font"),
+        )
 
         if events_file and events_file.filename:
             validate_events_file(events_file)
@@ -844,19 +932,22 @@ async def generate_calendar(
 
     # Operational data only: never the title text or event contents.
     logger.info(
-        "Calendar generation request: year=%d fonts=(%s, %s, %s) events=%d title_len=%d",
-        year, font, bold_font, title_font, len(events), len(calendar_title),
+        "Calendar generation request: year=%d style=%s paper=%s overrides=%s "
+        "events=%d title_len=%d",
+        year, style, paper, overrides, len(events), len(calendar_title),
     )
 
     pdf = await render_with_queue_limit(
-        year, calendar_title, events, font, bold_font, title_font
+        year, calendar_title, events, style, paper, overrides
     )
 
     logger.info("Generated calendar PDF: year=%d bytes=%d", year, len(pdf))
     return Response(
         content=pdf,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="calendar_{year}.pdf"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="calendar_{year}_{paper}.pdf"'
+        },
     )
 
 
@@ -883,9 +974,9 @@ async def render_with_queue_limit(
     year: int,
     title: str,
     events: dict[tuple[int, int], str],
-    font: str,
-    bold_font: str,
-    title_font: str,
+    style: str,
+    paper: str,
+    overrides: "FontOverrides",
 ) -> bytes:
     """Render in a worker thread, refusing with 503 when the render queue is full."""
     global renders_pending
@@ -899,8 +990,7 @@ async def render_with_queue_limit(
     renders_pending += 1
     try:
         return await anyio.to_thread.run_sync(
-            render_calendar_pdf, year, title, events,
-            font, bold_font, title_font,
+            render_calendar_pdf, year, title, events, style, paper, overrides,
             limiter=RENDER_LIMITER,
         )
     except Exception as e:
@@ -914,14 +1004,18 @@ def render_calendar_pdf(
     year: int,
     title: str,
     events: dict[tuple[int, int], str],
-    font: str,
-    bold_font: str,
-    title_font: str,
+    style: str,
+    paper: str,
+    overrides: "FontOverrides",
 ) -> bytes:
     """CPU-bound: register fonts and render the PDF into memory. Run in a thread."""
-    fonts = setup_fonts(font=font, bold_font=bold_font, title_font=title_font)
+    fonts = with_font_overrides(
+        setup_style(style), overrides.regular, overrides.bold, overrides.title
+    )
     buffer = io.BytesIO()
-    create_calendar_pdf(buffer, year, title, events, fonts)
+    create_calendar_pdf(
+        buffer, year, title, events, options=RenderOptions(fonts=fonts, paper=paper)
+    )
     return buffer.getvalue()
 
 

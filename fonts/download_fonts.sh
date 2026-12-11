@@ -1,6 +1,6 @@
 #!/bin/sh
 # Download open-source fonts for Year Grid Calendar
-# All fonts are licensed under OFL (Open Font License) or Apache 2.0
+# All fonts are licensed under the OFL (SIL Open Font License)
 
 set -e
 
@@ -57,53 +57,83 @@ download_font() {
     echo "✅ $name downloaded"
 }
 
-# 1. Noto Sans (Google) - Excellent Unicode support, includes Cyrillic
-# License: OFL
+# Function to download single font files from pinned URLs into the stage.
+# Arguments: display name, base URL (no trailing slash), file names.
+# Like download_font, files are only staged here; they are verified and
+# installed below.
+download_file() {
+    local name=$1
+    local base_url=$2
+    local files=$3
+
+    echo "📦 Downloading $name..."
+    for file in $files; do
+        curl -fsSL -o "$STAGE_DIR/$file" "$base_url/$file"
+    done
+    echo "✅ $name downloaded"
+}
+
+# Pinned sources. Each print style needs a regular and a bold body face
+# plus a title face; all are OFL, cover Cyrillic, and are static TrueType.
+GOOGLE_FONTS=https://raw.githubusercontent.com/google/fonts/d09e8d5f6625799e52fd953a339dac3b3f18683b/ofl
+
+# 1. PT Sans (ParaType) - style "clear"
 echo ""
-echo "1/5 Noto Sans - Universal coverage with Cyrillic support"
+echo "1/8 PT Sans"
+download_file "PT Sans" "$GOOGLE_FONTS/ptsans" \
+    "PT_Sans-Web-Regular.ttf PT_Sans-Web-Bold.ttf"
+
+# 2. IBM Plex Sans Condensed - style "compact" (the google/fonts copy lacks
+# Cyrillic, so use IBM's release)
+echo ""
+echo "2/8 IBM Plex Sans Condensed"
+download_font "IBMPlexSansCondensed" \
+    "https://github.com/IBM/plex/releases/download/%40ibm%2Fplex-sans-condensed%402.3.1/ibm-plex-sans-condensed.zip" \
+    "IBMPlexSansCondensed-Regular.ttf IBMPlexSansCondensed-Bold.ttf" \
+    "ibm-plex-sans-condensed/fonts/complete/ttf"
+
+# 3. Oswald Bold - title face of style "compact"
+echo ""
+echo "3/8 Oswald"
+download_file "Oswald" \
+    "https://raw.githubusercontent.com/googlefonts/OswaldFont/89795261ac9eeb9aa8cd99f43982c4e4b0e53261/fonts/ttf" \
+    "Oswald-Bold.ttf"
+
+# 4. Source Serif 4 (Adobe) - style "classic"
+echo ""
+echo "4/8 Source Serif 4"
+download_font "SourceSerif4" \
+    "https://github.com/adobe-fonts/source-serif/releases/download/4.005R/source-serif-4.005_Desktop.zip" \
+    "SourceSerif4-Regular.ttf SourceSerif4-Bold.ttf" \
+    "source-serif-4.005_Desktop/TTF"
+
+# 5. Prata - title face of style "classic"
+echo ""
+echo "5/8 Prata"
+download_file "Prata" "$GOOGLE_FONTS/prata" "Prata-Regular.ttf"
+
+# 6. IBM Plex Sans - style "modern"
+echo ""
+echo "6/8 IBM Plex Sans"
+download_font "IBMPlexSans" \
+    "https://github.com/IBM/plex/releases/download/%40ibm%2Fplex-sans%401.3.6/ibm-plex-sans.zip" \
+    "IBMPlexSans-Regular.ttf IBMPlexSans-Bold.ttf" \
+    "ibm-plex-sans/fonts/complete/ttf"
+
+# 7. Unbounded Black - title face of style "modern"
+echo ""
+echo "7/8 Unbounded"
+download_file "Unbounded" \
+    "https://raw.githubusercontent.com/googlefonts/unbounded/f3ec43228a864a72487e41552e2140efab9884ea/fonts/ttf" \
+    "Unbounded-Black.ttf"
+
+# 8. Noto Sans (Google) - style "neutral"
+echo ""
+echo "8/8 Noto Sans"
 download_font "NotoSans" \
     "https://github.com/notofonts/latin-greek-cyrillic/releases/download/NotoSans-v2.013/NotoSans-v2.013.zip" \
-    "NotoSans-Regular.ttf NotoSans-Bold.ttf NotoSans-Italic.ttf" \
+    "NotoSans-Regular.ttf NotoSans-Bold.ttf" \
     "NotoSans/googlefonts/ttf"
-
-# 2. Inter (Rasmus Andersson) - Designed for screens, excellent legibility
-# License: OFL
-echo ""
-echo "2/5 Inter - Optimized for digital displays"
-download_font "Inter" \
-    "https://github.com/rsms/inter/releases/download/v4.0/Inter-4.0.zip" \
-    "Inter-Regular.ttf Inter-Bold.ttf"
-
-# 3. Roboto (Google) - Clean and modern
-# License: Apache 2.0
-echo ""
-echo "3/5 Roboto - Modern geometric sans-serif"
-download_font "Roboto" \
-    "https://github.com/googlefonts/roboto/releases/download/v2.138/roboto-unhinted.zip" \
-    "Roboto-Regular.ttf Roboto-Bold.ttf Roboto-Italic.ttf"
-
-# 4. Montserrat (Julieta Ulanovsky) - Beautiful geometric sans
-# License: OFL
-echo ""
-echo "4/5 Montserrat - Elegant geometric design"
-download_font "Montserrat" \
-    "https://github.com/JulietaUla/Montserrat/archive/refs/tags/v9.000.zip" \
-    "Montserrat-Regular.ttf Montserrat-Bold.ttf Montserrat-Italic.ttf"
-
-# 5. Source Sans Pro (Adobe) - Professional and versatile
-# License: OFL
-echo ""
-echo "5/5 Source Sans Pro - Adobe's professional sans-serif"
-download_font "SourceSansPro" \
-    "https://github.com/adobe-fonts/source-sans/releases/download/3.052R/TTF-source-sans-3.052R.zip" \
-    "SourceSans3-Regular.ttf SourceSans3-Bold.ttf SourceSans3-It.ttf"
-
-# Rename Source Sans files to simpler names
-if [ -f "$STAGE_DIR/SourceSans3-Regular.ttf" ]; then
-    mv "$STAGE_DIR/SourceSans3-Regular.ttf" "$STAGE_DIR/SourceSansPro-Regular.ttf"
-    mv "$STAGE_DIR/SourceSans3-Bold.ttf" "$STAGE_DIR/SourceSansPro-Bold.ttf"
-    mv "$STAGE_DIR/SourceSans3-It.ttf" "$STAGE_DIR/SourceSansPro-Italic.ttf"
-fi
 
 echo ""
 echo "🔒 Verifying SHA-256 checksums..."
@@ -126,12 +156,6 @@ echo ""
 echo "Fonts available:"
 ls -1 *.ttf 2>/dev/null | sed 's/^/  - /'
 echo ""
-echo "These fonts support:"
-echo "  ✓ Latin characters"
-echo "  ✓ Cyrillic characters (Noto Sans, Roboto)"
-echo "  ✓ Numbers and punctuation"
-echo "  ✓ Common symbols"
-echo ""
-echo "All fonts are licensed under OFL or Apache 2.0"
+echo "All fonts cover Latin and Cyrillic and are licensed under the OFL"
 echo "Free for personal and commercial use"
 echo ""

@@ -50,7 +50,8 @@ When you change a font URL or the list of installed fonts:
 
 1. Download the pinned archive into a scratch directory, extract it, and run
    `sha256sum` (or `shasum -a 256`) on each TTF the script installs. Use the
-   installed file name (e.g. `SourceSansPro-Regular.ttf`).
+   installed file name (e.g. `PT_Sans-Web-Regular.ttf`). Single-file fonts
+   (`download_file` in the script) need no extraction.
 2. Update `fonts/SHA256SUMS`. Where upstream publishes hashes, compare against them.
 3. Confirm with a scratch copy:
    `tmp=$(mktemp -d) && cp fonts/download_fonts.sh fonts/SHA256SUMS "$tmp/" && sh "$tmp/download_fonts.sh"`

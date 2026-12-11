@@ -30,8 +30,8 @@ def captured(monkeypatch):
     """Replace the renderer with a fake that records its arguments."""
     calls = []
 
-    def fake_render(output, year, title, events, fonts):
-        calls.append({"year": year, "title": title, "events": events, "fonts": fonts})
+    def fake_render(output, year, title, events, options):
+        calls.append({"year": year, "title": title, "events": events, "options": options})
         output.write(b"%PDF-fake")
 
     monkeypatch.setattr(web_app, "create_calendar_pdf", fake_render)
@@ -55,7 +55,7 @@ def test_should_leave_no_temp_files_behind(client, monkeypatch, tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_should_pass_parsed_events_and_fontset_to_renderer(client, captured):
+def test_should_pass_parsed_events_and_render_options_to_renderer(client, captured):
     response = client.post("/generate", data={**FORM, "title": "Family"},
                            files=upload("01jan  New Year\n09may  Победа\n".encode()))
     assert response.status_code == 200
@@ -63,7 +63,7 @@ def test_should_pass_parsed_events_and_fontset_to_renderer(client, captured):
     (call,) = captured
     assert call["events"] == {(1, 1): "New Year", (5, 9): "Победа"}
     assert call["title"] == "Family"
-    assert isinstance(call["fonts"], FontSet)
+    assert isinstance(call["options"].fonts, FontSet)
 
 
 def test_should_reject_non_utf8_events_file(client, captured):
@@ -84,7 +84,7 @@ def test_should_reject_events_file_over_one_megabyte(client, captured):
 def test_should_render_off_the_event_loop(client, monkeypatch):
     seen = {}
 
-    def fake_render(output, year, title, events, fonts):
+    def fake_render(output, year, title, events, options):
         try:
             asyncio.get_running_loop()
             seen["in_event_loop"] = True
@@ -101,17 +101,17 @@ def test_should_render_off_the_event_loop(client, monkeypatch):
 
 def test_should_set_up_fonts_off_the_event_loop(client, monkeypatch, captured):
     seen = {}
-    real_setup_fonts = web_app.setup_fonts
+    real_setup_style = web_app.setup_style
 
-    def spy_setup_fonts(*args, **kwargs):
+    def spy_setup_style(*args, **kwargs):
         try:
             asyncio.get_running_loop()
             seen["in_event_loop"] = True
         except RuntimeError:
             seen["in_event_loop"] = False
-        return real_setup_fonts(*args, **kwargs)
+        return real_setup_style(*args, **kwargs)
 
-    monkeypatch.setattr(web_app, "setup_fonts", spy_setup_fonts)
+    monkeypatch.setattr(web_app, "setup_style", spy_setup_style)
     assert client.post("/generate", data=FORM).status_code == 200
     assert seen["in_event_loop"] is False
 
@@ -120,7 +120,7 @@ def test_should_cap_parallel_renders(monkeypatch):
     lock = threading.Lock()
     state = {"in_flight": 0, "max": 0}
 
-    def slow_render(output, year, title, events, fonts):
+    def slow_render(output, year, title, events, options):
         with lock:
             state["in_flight"] += 1
             state["max"] = max(state["max"], state["in_flight"])
@@ -155,7 +155,7 @@ def test_should_answer_503_when_render_queue_is_full(monkeypatch):
     monkeypatch.setattr(web_app, "MAX_QUEUED_RENDERS", 2)
     monkeypatch.setattr(web_app, "renders_pending", 0)
 
-    def slow_render(output, year, title, events, fonts):
+    def slow_render(output, year, title, events, options):
         time.sleep(0.3)
         output.write(b"%PDF-fake")
 
@@ -182,7 +182,7 @@ def test_should_answer_503_when_render_queue_is_full(monkeypatch):
 def test_should_release_render_slot_when_render_fails(client, monkeypatch):
     monkeypatch.setattr(web_app, "renders_pending", 0)
 
-    def failing_render(output, year, title, events, fonts):
+    def failing_render(output, year, title, events, options):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(web_app, "create_calendar_pdf", failing_render)
@@ -217,7 +217,7 @@ def test_should_not_log_title_or_event_contents(client, caplog):
 def test_should_answer_500_without_logging_exception_message(client, monkeypatch, caplog):
     caplog.set_level(logging.DEBUG)
 
-    def failing_render(output, year, title, events, fonts):
+    def failing_render(output, year, title, events, options):
         raise RuntimeError("SECRET-BOOM")
 
     monkeypatch.setattr(web_app, "create_calendar_pdf", failing_render)

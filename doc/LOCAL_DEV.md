@@ -63,7 +63,7 @@ Once running, open your browser to:
 2. Fill in the form:
    - Select year
    - Enter optional title
-   - Choose fonts
+   - Choose a style and paper size (custom fonts under "Advanced")
    - Upload events file (optional)
 3. Click "Generate Calendar PDF"
 4. PDF downloads automatically
@@ -80,8 +80,8 @@ curl http://localhost:8000/health
 curl -X POST http://localhost:8000/generate \
   -F "year=2026" \
   -F "title=Test Calendar" \
-  -F "font=Helvetica" \
-  -F "bold_font=Helvetica-Bold" \
+  -F "style=clear" \
+  -F "paper=A2" \
   -o test_calendar.pdf
 ```
 
@@ -139,10 +139,10 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path.cwd() / "src"))
 
-from calendar_core import setup_fonts, create_calendar_pdf
+from calendar_core import RenderOptions, create_calendar_pdf, setup_style
 
-setup_fonts()
-create_calendar_pdf("test.pdf", 2026, "Test", {})
+options = RenderOptions(fonts=setup_style("clear"), paper="A3")
+create_calendar_pdf("test.pdf", 2026, "Test", {}, options=options)
 print("✅ Generated test.pdf")
 EOF
 ```

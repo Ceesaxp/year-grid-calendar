@@ -54,4 +54,38 @@ Cleaned up transient documentation and scripts accumulated during development:
 
 ## Pending
 
-- None currently
+Face-lift plan agreed 2026-12-11. Three PRs, in this order.
+
+### PR 1: print typography and paper sizes (`feat/print-typography`)
+
+- [x] Font research: Cyrillic, static TrueType, default tabular digits, pinned URLs
+- [x] Named print styles (4–5) replace the raw regular/bold/title font pickers; custom fonts stay under "Advanced"
+- [x] Fonts: download script + SHA256SUMS updated for the new styles
+- [x] Grid: hairline cell borders, stronger rule at month starts
+- [x] Month markers: 3-letter names set vertically instead of single letters (J/J/J)
+- [x] Weekend colour: print-safe deep red, date number only, no bold red weekday
+- [x] Day numbers sized for wall reading (14–16 pt at A1)
+- [x] Events: upright, wrap over 2–3 lines, event-day marker
+- [x] Note lines: dots / lines / blank option
+- [x] Optional ISO week numbers
+- [x] Paper sizes: A1 (default), A2, A3 (vector scaling); no A4/Letter
+
+Follow-ups: `test_live_server.py::test_should_close_connection_after_streamed_413` is timing-flaky under load; long words break greedily (no syllable hyphenation).
+
+### PR 2: events format
+
+- [ ] Several events per day (today a later line silently overwrites)
+- [ ] Events typed on the page: `/generate` accepts an `events_text` field as well as the `.txt` upload (same parser, same size limit)
+- [ ] Date ranges, e.g. `10jul-24jul  Vacation`, drawn as a band
+- [ ] Maybe: categories with colours (`#family`) and a legend
+- [ ] Maybe: extra date formats (`2027-03-08`, `08.03`)
+- [ ] Later / lowest priority: `.ics` import
+- Out of scope: public holidays by country
+
+### PR 3: site redesign and SEO
+
+- [x] Mock-up approved 2026-12-11: `doc/mockups/site/` (concrete wall + white sheet, PT Sans, red only for weekends and events; live preview as hero, sticky on desktop; style samples show the title; events typed in a box)
+- [ ] Build the approved design (CSP-compatible: JS in static files only)
+- [ ] SEO: titles/descriptions that name the year, real content sections (how it works, events format, printing, FAQ + FAQPage JSON-LD)
+- [ ] SEO: 1200×630 social image, sitemap lastmod, `HEAD /` support, form default year, year range consistent with server
+- [ ] Maybe: per-year pages (`/2027`) if they carry real content

@@ -31,7 +31,7 @@ const sandbox = {
     body: { appendChild() {}, removeChild() {} },
   },
   window: { URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} } },
-  FormData: class { get() { return '2031'; } },
+  FormData: class { get(key) { return { year: '2031', paper: 'A3' }[key]; } },
   alert: (m) => alerts.push(m),
   fetch: async () => ({
     ok: scenario.status < 400,
@@ -61,9 +61,9 @@ def run_client(scenario: dict) -> dict:
     return json.loads(out.stdout)
 
 
-def test_should_download_pdf_named_for_year_on_success():
+def test_should_download_pdf_named_for_year_and_paper_on_success():
     result = run_client({"status": 200})
-    assert result == {"alerts": [], "download": "calendar_2031.pdf",
+    assert result == {"alerts": [], "download": "calendar_2031_A3.pdf",
                       "clicked": True, "loading": False}
 
 

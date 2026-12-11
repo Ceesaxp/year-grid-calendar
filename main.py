@@ -14,19 +14,24 @@ sys.path.insert(0, str(Path(__file__).parent / "src"))
 from calendar_core import (
     GRID_HEIGHT,
     GRID_WIDTH,
-    PAGE_HEIGHT,
-    PAGE_WIDTH,
+    NOTES_MODES,
+    PAPER_SIZES,
+    FontSet,
+    RenderOptions,
     create_calendar_pdf,
     generate_calendar_cells,
+    paper_scale,
     parse_events_file,
-    setup_fonts,
+    setup_style,
+    with_font_overrides,
 )
+from styles import DEFAULT_STYLE, STYLES
 
 
 def parse_args():
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
-        description="Generate a year calendar PDF for A1 paper (landscape)"
+        description="Generate a year calendar PDF (landscape, A1, A2 or A3)"
     )
     parser.add_argument(
         "-y",
@@ -36,25 +41,51 @@ def parse_args():
         help="Year to generate calendar for (default: 2026)",
     )
     parser.add_argument(
+        "-s",
+        "--style",
+        choices=list(STYLES),
+        default=DEFAULT_STYLE,
+        help=f"Print style (default: {DEFAULT_STYLE}): "
+        + "; ".join(f"{s.key}: {s.description}" for s in STYLES.values()),
+    )
+    parser.add_argument(
+        "-p",
+        "--paper",
+        choices=list(PAPER_SIZES),
+        default="A1",
+        help="Paper size, landscape (default: A1)",
+    )
+    parser.add_argument(
+        "--notes",
+        choices=list(NOTES_MODES),
+        default="lines",
+        help="Note marks in day cells (default: lines)",
+    )
+    parser.add_argument(
+        "--week-numbers",
+        action="store_true",
+        help="Show ISO week numbers on Mondays",
+    )
+    parser.add_argument(
         "-r",
         "--font",
         type=str,
-        default="Helvetica",
-        help="Regular font name or filename (default: Helvetica)",
+        default=None,
+        help="Override the style's regular font (name or filename)",
     )
     parser.add_argument(
         "-b",
         "--bold-font",
         type=str,
-        default="Helvetica-Bold",
-        help="Bold font name or filename (default: Helvetica-Bold)",
+        default=None,
+        help="Override the style's bold font (name or filename)",
     )
     parser.add_argument(
         "-T",
         "--title-font",
         type=str,
         default=None,
-        help="Title font filename (default: same as bold-font)",
+        help="Override the style's title font (name or filename)",
     )
     parser.add_argument(
         "-t", "--title", type=str, default=None, help="Title text (default: YEAR)"
@@ -76,16 +107,23 @@ def parse_args():
     return parser.parse_args()
 
 
+def build_fonts(args) -> FontSet:
+    """The style's faces, with any -r/-b/-T overrides applied."""
+    return with_font_overrides(
+        setup_style(args.style), args.font, args.bold_font, args.title_font
+    )
+
+
 def main():
     """Main CLI entry point."""
     args = parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
-    # Setup fonts
-    fonts = setup_fonts(
-        font=args.font,
-        bold_font=args.bold_font,
-        title_font=args.title_font,
+    options = RenderOptions(
+        fonts=build_fonts(args),
+        paper=args.paper,
+        notes=args.notes,
+        week_numbers=args.week_numbers,
     )
 
     # Parse events file if provided
@@ -98,20 +136,24 @@ def main():
     output = args.output if args.output else f"calendar_{args.year}.pdf"
 
     # Generate calendar
-    create_calendar_pdf(output, args.year, title, events, fonts)
+    create_calendar_pdf(output, args.year, title, events, options=options)
     cells = len(generate_calendar_cells(args.year, events))
-    print_summary(output, args.year, title, len(events), cells, fonts)
+    print_summary(output, args.year, title, len(events), cells, args.style, options)
 
 
-def print_summary(output, year, title, event_count, cells, fonts):
+def print_summary(output, year, title, event_count, cells, style, options):
     """Print what was generated (CLI only; the library never logs titles)."""
+    fonts = options.fonts
+    page_width, page_height = PAPER_SIZES[options.paper]
+    scale = paper_scale(options.paper)
     print(f"✅ Created {output}")
     print(f"   Title: '{title}'")
     print(f"   Year: {year}")
     print(f"   Events: {event_count}")
-    print(f"   Fonts: {fonts.regular}, {fonts.bold}, {fonts.italic}, title {fonts.title}")
-    print(f"   Page size: {PAGE_WIDTH/mm:.0f} x {PAGE_HEIGHT/mm:.0f} mm (A1 landscape)")
-    print(f"   Grid size: {GRID_WIDTH/mm:.0f} x {GRID_HEIGHT/mm:.0f} mm")
+    print(f"   Style: {style} ({fonts.regular}, {fonts.bold}, title {fonts.title})")
+    print(f"   Page size: {page_width/mm:.0f} x {page_height/mm:.0f} mm "
+          f"({options.paper} landscape)")
+    print(f"   Grid size: {GRID_WIDTH*scale/mm:.0f} x {GRID_HEIGHT*scale/mm:.0f} mm")
     print(f"   Cells: {cells}")
 
 

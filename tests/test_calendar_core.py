@@ -1,8 +1,10 @@
 """Unit tests for calendar_core: parsing, text fitting, fonts, rendering."""
 
+import dataclasses
 import io
 import logging
 import os
+import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -17,12 +19,14 @@ import calendar_core
 from calendar_core import (
     DEFAULT_FONTS,
     FontSet,
+    RenderOptions,
     create_calendar_pdf,
     fit_text,
     parse_events_file,
     parse_events_text,
     register_font,
-    setup_fonts,
+    setup_style,
+    with_font_overrides,
 )
 
 
@@ -161,10 +165,10 @@ def test_should_render_million_char_event_quickly():
 
 
 def test_fit_text_caps_zero_width_text_at_max_event_length(ttf_fonts):
-    italic = setup_fonts(font="NotoSans-Regular").italic
+    regular = setup_style("neutral").regular
     for zero_width in ("​", "́"):
-        assert stringWidth(zero_width * 10, italic, 7) == 0
-        result = fit_text(zero_width * 1_000_000, italic, 7, 60.0)
+        assert stringWidth(zero_width * 10, regular, 7) == 0
+        result = fit_text(zero_width * 1_000_000, regular, 7, 60.0)
         assert len(result) <= calendar_core.MAX_EVENT_LENGTH + 1  # + ellipsis
 
 
@@ -184,9 +188,10 @@ def test_should_write_valid_pdf_to_bytesio_with_default_fonts():
 
 
 def test_should_write_valid_pdf_with_explicit_fontset():
-    fonts = FontSet("Courier", "Courier-Bold", "Courier-Oblique", "Times-Bold")
+    fonts = FontSet("Courier", "Courier-Bold", "Times-Bold")
     buf = io.BytesIO()
-    create_calendar_pdf(buf, 2024, "Leap", {(2, 29): "Leap day"}, fonts)
+    create_calendar_pdf(buf, 2024, "Leap", {(2, 29): "Leap day"},
+                        options=RenderOptions(fonts=fonts))
     assert buf.getvalue().startswith(b"%PDF")
 
 
@@ -197,17 +202,19 @@ def test_should_write_pdf_to_filesystem_path(tmp_path):
 
 
 def test_default_fonts_are_standard_helvetica():
-    assert DEFAULT_FONTS == FontSet(
-        "Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-Bold"
-    )
+    assert DEFAULT_FONTS == FontSet("Helvetica", "Helvetica-Bold", "Helvetica-Bold")
 
 
 # --- fonts -------------------------------------------------------------------
 
 REPO_FONTS = Path(__file__).resolve().parent.parent / "fonts"
+# Every file the bundled print styles use (see fonts/SHA256SUMS).
 NEEDED_TTFS = [
-    "NotoSans-Regular", "NotoSans-Bold", "NotoSans-Italic",
-    "Montserrat-Regular", "Montserrat-Bold", "Montserrat-Italic",
+    "PT_Sans-Web-Regular", "PT_Sans-Web-Bold",
+    "IBMPlexSansCondensed-Regular", "IBMPlexSansCondensed-Bold", "Oswald-Bold",
+    "SourceSerif4-Regular", "SourceSerif4-Bold", "Prata-Regular",
+    "IBMPlexSans-Regular", "IBMPlexSans-Bold", "Unbounded-Black",
+    "NotoSans-Regular", "NotoSans-Bold",
 ]
 
 
@@ -309,41 +316,36 @@ def test_register_font_uses_name_unique_to_file_and_registers_once(
     assert register_spy == ["NotoSans-Regular"]
 
 
-def test_setup_fonts_returns_independent_fontsets_without_global_state(
+def test_setup_style_returns_independent_fontsets_without_global_state(
     ttf_fonts, register_spy
 ):
-    noto = setup_fonts(font="NotoSans-Regular", bold_font="NotoSans-Bold")
-    mont = setup_fonts(
-        font="Montserrat-Regular", bold_font="Montserrat-Bold", title_font="NotoSans-Bold"
-    )
-    again = setup_fonts(font="NotoSans-Regular", bold_font="NotoSans-Bold")
+    noto = setup_style("neutral")
+    pt = with_font_overrides(setup_style("clear"), title="NotoSans-Bold")
+    again = setup_style("neutral")
 
-    assert noto == FontSet(
-        "NotoSans-Regular", "NotoSans-Bold", "NotoSans-Italic", "NotoSans-Bold"
-    )
-    assert mont == FontSet(
-        "Montserrat-Regular", "Montserrat-Bold", "Montserrat-Italic", "NotoSans-Bold"
-    )
+    assert noto == FontSet("NotoSans-Regular", "NotoSans-Bold", "NotoSans-Bold")
+    assert pt == FontSet("PT_Sans-Web-Regular", "PT_Sans-Web-Bold", "NotoSans-Bold")
     assert again == noto
-    # Six distinct TTFs (Noto R/B/I, Montserrat R/B/I), each registered once.
+    # Four distinct TTFs (Noto R/B, PT Sans R/B), each registered once.
     assert sorted(register_spy) == sorted(set(register_spy))
-    assert len(register_spy) == 6
+    assert len(register_spy) == 4
 
 
 def test_concurrent_renders_with_different_fonts_do_not_interfere(ttf_fonts):
-    noto = setup_fonts(font="NotoSans-Regular", bold_font="NotoSans-Bold")
-    mont = setup_fonts(font="Montserrat-Regular", bold_font="Montserrat-Bold")
+    noto = setup_style("neutral")
+    pt = setup_style("clear")
 
     def render(fonts):
         buf = io.BytesIO()
-        create_calendar_pdf(buf, 2026, "T", {(1, 1): "event"}, fonts)
+        create_calendar_pdf(buf, 2026, "T", {(1, 1): "event"},
+                            options=RenderOptions(fonts=fonts))
         return buf.getvalue()
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(render, [noto, mont] * 4))
+        results = list(pool.map(render, [noto, pt] * 4))
 
     for i, pdf in enumerate(results):
-        mine, other = (b"NotoSans", b"Montserrat") if i % 2 == 0 else (b"Montserrat", b"NotoSans")
+        mine, other = (b"NotoSans", b"PTSans") if i % 2 == 0 else (b"PTSans", b"NotoSans")
         assert mine in pdf
         assert other not in pdf
 
@@ -376,12 +378,13 @@ def test_concurrent_renders_sharing_a_ttf_are_byte_identical_to_serial(
     # Shared TTFont faces keep a read cursor that c.save() (font subsetting)
     # moves; concurrent saves must not corrupt each other's output.
     monkeypatch.setattr(rl_config, "invariant", 1)  # no timestamps / random IDs
-    fonts = setup_fonts(font="NotoSans-Regular", bold_font="NotoSans-Bold")
+    fonts = setup_style("neutral")
     events = _accented_events()
 
     def render(_):
         buf = io.BytesIO()
-        create_calendar_pdf(buf, 2026, "Tïtlé ÀÉÎ", events, fonts)
+        create_calendar_pdf(buf, 2026, "Tïtlé ÀÉÎ", events,
+                            options=RenderOptions(fonts=fonts))
         return buf.getvalue()
 
     baseline = render(0)
@@ -392,8 +395,153 @@ def test_concurrent_renders_sharing_a_ttf_are_byte_identical_to_serial(
     assert mismatched == 0, f"{mismatched}/16 concurrent renders differ from serial"
 
 
-def test_setup_fonts_with_standard_fonts_returns_fontset():
-    assert setup_fonts() == DEFAULT_FONTS
-    assert setup_fonts("Courier", "Courier-Bold", "Times-Bold") == FontSet(
-        "Courier", "Courier-Bold", "Courier-Oblique", "Times-Bold"
+def test_font_overrides_with_standard_fonts_return_fontset():
+    assert with_font_overrides(DEFAULT_FONTS) == DEFAULT_FONTS
+    assert with_font_overrides(DEFAULT_FONTS, "Courier", "Courier-Bold", "Times-Bold") == (
+        FontSet("Courier", "Courier-Bold", "Times-Bold")
     )
+
+
+# --- render options ----------------------------------------------------------
+
+
+def test_should_render_with_render_options_carrying_fonts():
+    fonts = FontSet("Courier", "Courier-Bold", "Times-Bold")
+    buf = io.BytesIO()
+    create_calendar_pdf(buf, 2026, "T", {}, options=RenderOptions(fonts=fonts))
+    pdf = buf.getvalue()
+    assert pdf.startswith(b"%PDF")
+    assert b"Courier" in pdf and b"Times-Bold" in pdf
+
+
+def test_render_options_default_to_standard_fonts_on_a1():
+    options = RenderOptions()
+    assert options.fonts == DEFAULT_FONTS
+    assert options.paper == "A1"
+    assert options.week_numbers is False
+
+
+# --- print styles ------------------------------------------------------------
+
+from styles import DEFAULT_STYLE, STYLES, PrintStyle  # noqa: E402
+
+CYRILLIC_EVENT = "День рождения бабушки Ёлки"
+
+
+def test_style_registry_has_the_five_named_styles():
+    assert list(STYLES) == ["clear", "compact", "classic", "modern", "neutral"]
+    assert DEFAULT_STYLE == "clear"
+    assert STYLES["clear"] == PrintStyle(
+        "clear", "Clear", STYLES["clear"].description, "PT_Sans-Web-Regular",
+        "PT_Sans-Web-Bold", "PT_Sans-Web-Bold",
+    )
+    assert STYLES["compact"].title == "Oswald-Bold"
+    assert STYLES["classic"].bold == "SourceSerif4-Bold"
+    assert not hasattr(STYLES["classic"], "italic")
+    assert STYLES["modern"].title == "Unbounded-Black"
+    assert STYLES["neutral"].regular == "NotoSans-Regular"
+    for key, style in STYLES.items():
+        assert style.key == key and style.label and style.description
+
+
+def test_every_style_face_is_listed_in_sha256sums():
+    sums = (REPO_FONTS / "SHA256SUMS").read_text().split()
+    listed = {name.removesuffix(".ttf") for name in sums[1::2]}
+    faces = {f for s in STYLES.values() for f in (s.regular, s.bold, s.title)}
+    assert faces == listed
+
+
+def test_setup_style_rejects_unknown_key():
+    with pytest.raises(ValueError, match="Unknown style"):
+        calendar_core.setup_style("comic-sans")
+
+
+def test_setup_style_falls_back_to_standard_faces_when_fonts_missing(tmp_path, monkeypatch):
+    monkeypatch.setattr(calendar_core, "FONT_PATHS", [tmp_path])
+    monkeypatch.setattr(calendar_core, "_REGISTERED_FONTS", {})
+    assert calendar_core.setup_style("clear") == FontSet(
+        "Helvetica", "Helvetica-Bold", "Helvetica-Bold"
+    )
+
+
+@pytest.mark.parametrize("key", list(STYLES))
+def test_setup_style_registers_the_style_faces(ttf_fonts, key):
+    style = STYLES[key]
+    assert calendar_core.setup_style(key) == FontSet(
+        style.regular, style.bold, style.title
+    )
+
+
+def test_font_overrides_replace_only_the_supplied_faces(ttf_fonts):
+    fonts = calendar_core.setup_style("classic")
+    overridden = calendar_core.with_font_overrides(fonts, bold="NotoSans-Bold")
+    assert overridden == FontSet(
+        "SourceSerif4-Regular", "NotoSans-Bold", "Prata-Regular"
+    )
+    assert calendar_core.with_font_overrides(fonts) == fonts
+    assert calendar_core.with_font_overrides(fonts, title="Times-Bold").title == "Times-Bold"
+
+
+def _postscript_name(face: str) -> str:
+    return pdfmetrics.getFont(face).face.name.decode().split("+")[-1]
+
+
+def _embedded_base_fonts(pdf: bytes) -> set[str]:
+    return {m.split(b"+")[-1].decode() for m in re.findall(rb"/BaseFont /(\S+)", pdf)}
+
+
+@pytest.mark.parametrize("key", list(STYLES))
+def test_each_style_renders_embedding_its_own_fonts_with_cyrillic_glyphs(ttf_fonts, key):
+    fonts = calendar_core.setup_style(key)
+    for face in (fonts.regular, fonts.bold, fonts.title):
+        char_to_glyph = pdfmetrics.getFont(face).face.charToGlyph
+        missing = [ch for ch in CYRILLIC_EVENT + "Семья 2027" if ord(ch) not in char_to_glyph]
+        assert missing == [], f"{face} lacks {missing}"
+
+    buf = io.BytesIO()
+    create_calendar_pdf(buf, 2027, "Семья 2027", {(3, 8): CYRILLIC_EVENT},
+                        options=RenderOptions(fonts=fonts))
+    embedded = _embedded_base_fonts(buf.getvalue())
+    expected = {_postscript_name(f) for f in (fonts.regular, fonts.bold, fonts.title)}
+    assert expected <= embedded, (expected, embedded)
+    other_styles = {
+        _postscript_name(f)
+        for k in STYLES if k != key
+        for f in vars(calendar_core.setup_style(k)).values()
+    } - expected
+    assert not (other_styles & embedded)
+
+
+def test_setup_fonts_is_gone_in_favour_of_styles():
+    assert not hasattr(calendar_core, "setup_fonts")
+    assert [f.name for f in dataclasses.fields(FontSet)] == ["regular", "bold", "title"]
+
+
+# --- Cyrillic text fitting -----------------------------------------------------
+
+
+def test_cyrillic_ellipsis_never_follows_a_space(ttf_fonts):
+    regular = setup_style("classic").regular
+    text = "Семейное празднование юбилея бабушки и дедушки"
+    cut_at_space = 0
+    for tenth in range(100, 2000):
+        result = fit_text(text, regular, 8, tenth / 10)
+        if result.endswith(ELLIPSIS):
+            assert not result[:-1].endswith(" "), result
+            cut_at_space += text[len(result) - 1] == " "
+        for line in calendar_core.wrap_event(text, regular, 8, tenth / 10):
+            assert not line.endswith(" " + ELLIPSIS), line
+    assert cut_at_space
+
+
+def test_cyrillic_word_wider_than_a_line_is_hyphenated(ttf_fonts):
+    regular = setup_style("classic").regular
+    max_width = calendar_core.CELL_WIDTH - 2 * calendar_core.PADDING
+    word = "Международный"
+    assert stringWidth(word, regular, calendar_core.EVENT_SIZE) > max_width
+    lines = calendar_core.wrap_event(word + " женский день", regular,
+                                     calendar_core.EVENT_SIZE, max_width)
+    assert lines[0].endswith("-")
+    assert lines[0][:-1] + lines[1].split(" ")[0] == word
+    assert all(stringWidth(line, regular, calendar_core.EVENT_SIZE) <= max_width
+               for line in lines)

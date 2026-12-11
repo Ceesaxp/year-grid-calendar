@@ -18,7 +18,7 @@ cd fonts
 cd ..
 ```
 
-This downloads 5 high-quality fonts including Noto Sans (best Cyrillic support).
+This downloads the fonts for the five print styles (all with Cyrillic).
 
 ### Web Service (Docker)
 ```bash
@@ -63,10 +63,11 @@ uvicorn web.app:app --host 0.0.0.0 --port 8000 --reload
 ./main.py -y 2026 -e events.txt            # Include events
 ```
 
-### Custom Fonts
+### Styles, Paper and Fonts
 ```bash
-./main.py -r Helvetica -b Helvetica-Bold   # Standard fonts
-./main.py -r Montserrat-Regular -b Montserrat-Bold  # Custom fonts
+./main.py --style classic --paper A3        # Named style, A3 sheet
+./main.py --notes dots --week-numbers       # Dots for notes, ISO weeks
+./main.py -r Helvetica -b Helvetica-Bold    # Override the style's faces
 ```
 
 ### Custom Title
@@ -77,9 +78,8 @@ uvicorn web.app:app --host 0.0.0.0 --port 8000 --reload
 ### All Options
 ```bash
 ./main.py -y 2026 \
-  -r Helvetica \
-  -b Helvetica-Bold \
-  -T Helvetica-Bold \
+  --style clear \
+  --paper A1 \
   -t "My Calendar 2026" \
   -e events.txt \
   -o calendar_2026.pdf
@@ -120,14 +120,12 @@ cd fonts
 ./download_fonts.sh
 ```
 
-**Fonts included:**
-- Noto Sans (best Unicode/Cyrillic support)
-- Inter (excellent for numbers)
-- Roboto (modern and clean)
-- Montserrat (beautiful titles)
-- Source Sans Pro (professional)
-
-**For Cyrillic/Russian text**, use Noto Sans or Roboto.
+**Fonts included** (one set per print style, all with Cyrillic):
+- PT Sans (`clear`)
+- IBM Plex Sans Condensed + Oswald (`compact`)
+- Source Serif 4 + Prata (`classic`)
+- IBM Plex Sans + Unbounded (`modern`)
+- Noto Sans (`neutral`)
 
 ## 📝 Events File Format
 
@@ -288,9 +286,9 @@ curl -X POST http://localhost:8000/generate \
    tar -czf backup-$(date +%F).tar.gz docker-compose.yml Caddyfile events.txt
    ```
 
-7. **Best Font Combo**: For Unicode support
+7. **Widest script coverage**: use the `neutral` style
    ```bash
-   ./main.py -r NotoSans-Regular -b NotoSans-Bold -T Montserrat-Bold
+   ./main.py --style neutral
    ```
 
 ## 🆘 Support
