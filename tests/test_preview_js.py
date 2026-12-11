@@ -274,6 +274,23 @@ def test_typed_events_come_before_the_file_events():
     assert [e["text"] for e in parse(merged)["days"]["5-5"]] == ["t"] * 10
 
 
+SAMPLE = "01jan  New Year\n14feb  Valentine's Day\n"
+
+
+def test_upload_clears_the_untouched_sample_events():
+    assert call("textAfterUpload", SAMPLE, SAMPLE) == ""
+
+
+def test_upload_keeps_events_the_user_edited():
+    edited = SAMPLE + "05may  Mine\n"
+    assert call("textAfterUpload", edited, SAMPLE) == edited
+
+
+def test_upload_treats_crlf_and_lf_samples_as_the_same():
+    assert call("textAfterUpload", SAMPLE.replace("\n", "\r\n"), SAMPLE) == ""
+    assert call("textAfterUpload", SAMPLE, SAMPLE.replace("\n", "\r\n")) == ""
+
+
 def test_should_decode_a_utf8_events_file_keeping_a_bom():
     data = "﻿01jan  Новый год\n".encode("utf-8")
     assert call("checkEventsFile", "events.txt", len(data), as_bytes(data)) == {

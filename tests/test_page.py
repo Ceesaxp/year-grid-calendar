@@ -494,3 +494,10 @@ def test_zoom_button_keeps_one_label_and_shows_its_state_by_style(page):
     preview = (STATIC / "preview.js").read_text(encoding="utf-8")
     assert "Fit to width" not in preview
     assert css_rules(r'#zoom\[aria-pressed="true"\]')
+
+
+def test_events_hint_says_an_uploaded_file_replaces_the_examples(page):
+    form = form_of(page)
+    hint = re.search(r'<textarea id="events_text".*?</textarea>\s*<p class="hint">(.*?)</p>',
+                     form, re.S)[1]
+    assert "An uploaded file replaces the example events." in hint

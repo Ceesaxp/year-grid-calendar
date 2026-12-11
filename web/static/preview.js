@@ -313,6 +313,14 @@
     return typed + "\n" + fileText;
   }
 
+  // The events box after a file is accepted: the untouched sample events
+  // (initial, compared with line endings normalised) are cleared so the file
+  // replaces them; anything the user typed is kept, to go before the file.
+  function textAfterUpload(current, initial) {
+    const lf = (s) => s.replace(/\r\n/g, "\n");
+    return lf(current) === lf(initial) ? "" : current;
+  }
+
   // {error} if the server would refuse the file, else {text}: its contents
   // decoded as the server does. Without bytes, only the name and size are
   // checked ({text: null} when they pass), so a file can be refused unread.
@@ -353,7 +361,7 @@
   const api = {
     parseEvents, calendarCells, firstDayIndices, eventLabels,
     wrapEvent, eventLines, sheetLines, isoWeek, pyStrip, WEEKDAYS,
-    mergeEventsText, checkEventsFile, eventsFileSlot, sanitizeTitle, titleScale,
+    mergeEventsText, textAfterUpload, checkEventsFile, eventsFileSlot, sanitizeTitle, titleScale,
   };
   if (typeof globalThis === "object" && !globalThis.YGCPreview) {
     globalThis.YGCPreview = Object.freeze(api);
@@ -500,7 +508,8 @@
       $("paper-caption").textContent = PAPER[data.get("paper")] || "";
     }
 
-    // --- the events file: read in the browser, merged after the typed text ---
+    // --- the events file: read in the browser, merged after the typed text;
+    // it replaces the sample events if they are untouched (Remove keeps them gone) ---
     const fileStatus = $("file-status"), fileError = $("file-error");
     let pendingReader = null;
     function clearFile(message) {
@@ -532,6 +541,7 @@
           return;
         }
         fileSlot.accept(token, checked.text);
+        eventsInput.value = textAfterUpload(eventsInput.value, eventsInput.defaultValue);
         $("file-name").textContent = file.name;
         fileStatus.hidden = false;
         fileError.textContent = "";
