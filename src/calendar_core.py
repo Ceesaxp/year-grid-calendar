@@ -181,6 +181,7 @@ REQUIRED_CHARS = (
     _char_range(0x20, 0x7E)                              # Basic Latin
     + _char_range(0xA0, 0xFF, without="­µ")    # Latin-1 but soft hyphen, µ
     + _LATIN_EXTENDED_A_LETTERS
+    + "ȘșȚț"                                             # Romanian (comma-below forms)
     + _char_range(0x400, 0x45F, without="ЀЍѐѝ")          # basic Cyrillic but the graves
     + "Ґґ"                                               # Ukrainian
 )

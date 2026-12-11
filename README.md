@@ -214,8 +214,8 @@ These flags override the corresponding face of the chosen style; faces you
 do not override keep the style's font. In the web form the same overrides
 live under "Advanced: Custom fonts", and the live preview draws them. The
 web menus offer only the TTFs in `fonts/` that cover ordinary text in the
-EU's Latin-script languages, Turkish, Croatian and the common Cyrillic
-alphabets (`calendar_core.REQUIRED_CHARS`); the standard PDF fonts are not offered
+EU's Latin-script languages except Maltese (whose Ċ and Ġ fall back per
+string), Turkish and the common Cyrillic alphabets (`calendar_core.REQUIRED_CHARS`); the standard PDF fonts are not offered
 there. Choosing a style tile sets the custom fonts back to the style's.
 
 ## Web Service

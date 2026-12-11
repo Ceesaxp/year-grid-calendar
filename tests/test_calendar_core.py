@@ -647,13 +647,13 @@ def test_required_chars_are_the_common_european_latin_and_cyrillic_letters():
     assert set(range(0x400, 0x460)) - {0x400, 0x40D, 0x450, 0x45D} <= codes
     assert not {0x400, 0x40D, 0x450, 0x45D} & codes  # Ѐ Ѝ ѐ ѝ
     # Polish, Czech, Slovak, Hungarian, Romanian, Baltic, Turkish, Croatian, Ukrainian
-    for ch in "ąćęłńśźż čďěňřšťůž ĺľŕ őű ăşţ āēģīķļņū ėįų ğıİ đ Œœ Ґґ":
+    for ch in "ąćęłńśźż čďěňřšťůž ĺľŕ őű ăşţ Șș Țț āēģīķļņū ėįų ğıİ đ Œœ Ґґ":
         assert ch.isspace() or ch in required, ch
     # rarer Extended-A letters are left to the per-string fallback
     for ch in "ĊċĠġŴŵŶŷĲĳŉŊŋĸĿŀ":
         assert ch not in required, ch
-    assert codes <= {*range(0x20, 0x7F), *range(0xA0, 0x180), *range(0x400, 0x460),
-                     0x490, 0x491}
+    assert codes <= {*range(0x20, 0x7F), *range(0xA0, 0x180), *range(0x218, 0x21C),
+                     *range(0x400, 0x460), 0x490, 0x491}
 
 
 def test_every_bundled_font_but_prata_covers_the_required_chars(ttf_fonts):
