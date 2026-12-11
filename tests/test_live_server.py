@@ -41,6 +41,36 @@ def live_server():
     sock.close()
 
 
+# How much the client may still push after the 413 arrives before it sees the
+# close. A server that closes stops reading, so this is capped by the loopback
+# socket buffers; a server that drains instead would accept
+# it all. Counting bytes rather than seconds keeps the check independent of
+# CPU load.
+MAX_BYTES_SENT_AFTER_413 = 64 * 1024 * 1024
+STREAM_DEADLINE_SECONDS = 60  # only reached if the server never closes
+
+
+def drain(conn: socket.socket) -> tuple[bytes, bool]:
+    """Read what is left on a connection the peer has closed.
+
+    Returns the bytes read and whether the read ended in EOF or a reset. The
+    server closes with our unread body in its buffer, so its kernel answers
+    with RST; data that arrived before the RST is still readable, then recv
+    raises ECONNRESET.
+    """
+    conn.setblocking(True)
+    conn.settimeout(5)
+    data = b""
+    try:
+        while chunk := conn.recv(65536):
+            data += chunk
+    except ConnectionResetError:
+        pass
+    except TimeoutError:
+        return data, False
+    return data, True
+
+
 def test_should_close_connection_after_streamed_413(live_server):
     conn = socket.create_connection(("127.0.0.1", live_server), timeout=5)
     conn.sendall(
@@ -53,15 +83,21 @@ def test_should_close_connection_after_streamed_413(live_server):
     conn.setblocking(False)
 
     response = b""
-    closed_at = None
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:
+    closed = False
+    sent_after_response = 0
+    deadline = time.monotonic() + STREAM_DEADLINE_SECONDS
+    while time.monotonic() < deadline and sent_after_response <= MAX_BYTES_SENT_AFTER_413:
         try:
-            conn.send(frame)  # keep streaming like an abusive client
+            sent = conn.send(frame)  # keep streaming like an abusive client
+            if response:
+                sent_after_response += sent
         except (BlockingIOError, InterruptedError):
             pass
         except (BrokenPipeError, ConnectionResetError):
-            closed_at = time.monotonic()
+            # The close can surface on send before we have read the 413 that
+            # preceded it; that response is still in our receive buffer.
+            rest, closed = drain(conn)
+            response += rest
             break
         try:
             data = conn.recv(65536)
@@ -69,20 +105,20 @@ def test_should_close_connection_after_streamed_413(live_server):
             time.sleep(0.005)
             continue
         except ConnectionResetError:
-            closed_at = time.monotonic()
+            closed = True
             break
         if not data:
-            closed_at = time.monotonic()
+            closed = True
             break
-        if not response:
-            first_byte_at = time.monotonic()
         response += data
     conn.close()
 
     assert response.startswith(b"HTTP/1.1 413"), response[:200]
     assert b"connection: close" in response.lower()
-    assert closed_at is not None, "server kept the connection open after the 413"
-    assert closed_at - first_byte_at < 2.0
+    assert closed, (
+        f"server kept the connection open after the 413 "
+        f"({sent_after_response} body bytes accepted after it)"
+    )
 
 
 def raw_request(port: int, method: str, path: str) -> tuple[bytes, bytes]:

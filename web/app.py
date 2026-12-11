@@ -269,7 +269,11 @@ class RateLimitMiddleware:
                 {"detail": "Too many requests. Please wait a minute before "
                            "generating another calendar."},
                 status_code=429,
-                headers={"Retry-After": str(rate_limiter.retry_after(key, now))},
+                # As with the 413: close rather than read the unread body.
+                headers={
+                    "Retry-After": str(rate_limiter.retry_after(key, now)),
+                    "Connection": "close",
+                },
             )
             await response(scope, receive, send)
             return
@@ -415,6 +419,10 @@ CACHEABLE_STATUSES = frozenset({200, 206, 304})
 # The page links these with ?v=<content hash>, so a new version is a new URL.
 HASHED_ASSETS = ("app.js", "preview.js", "site.css")
 ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable"
+# og-image-<year>.png: the URL moves on with the default year, but each build
+# re-renders the file in place, so cached for a week, never immutable.
+YEAR_OG_IMAGE = re.compile(r"og-image-\d{4}\.png")
+YEAR_OG_IMAGE_CACHE_CONTROL = "public, max-age=604800"
 
 
 def content_hash(path: Path) -> str:
@@ -433,7 +441,8 @@ def static_cache_policy(path: str, query: str = "") -> str | None:
     Decided on the decoded, normalised path, so "/static/fonts/../app.js" or
     "/static/fonts/..%2fapp.js" is not mistaken for a font. A path with any
     ".." segment never gets the immutable font policy. A hashed asset is
-    immutable only at its plain path with v= its current hash.
+    immutable only at its plain path with v= its current hash; a year's
+    og-image-<year>.png gets a week only at its plain path.
     """
     decoded = unquote(path)
     normalised = posixpath.normpath(decoded)
@@ -445,6 +454,8 @@ def static_cache_policy(path: str, query: str = "") -> str | None:
     if (decoded == normalised and name in ASSET_VERSIONS
             and parse_qs(query).get("v") == [ASSET_VERSIONS[name]]):
         return ASSET_CACHE_CONTROL
+    if decoded == normalised and YEAR_OG_IMAGE.fullmatch(name):
+        return YEAR_OG_IMAGE_CACHE_CONTROL
     return STATIC_CACHE_CONTROL
 
 
@@ -773,9 +784,8 @@ INDEX_TEMPLATE = string.Template(INDEX_TEMPLATE_PATH.read_text(encoding="utf-8")
 INDEX_TEMPLATE_MTIME = INDEX_TEMPLATE_PATH.stat().st_mtime
 
 FONT_NOTICE = (
-    '<p class="font-notice">The bundled fonts are not installed, so the PDF falls '
-    "back to Helvetica. Run <code>./fonts/download_fonts.sh</code> for the styles "
-    "and Cyrillic.</p>"
+    '<p class="font-notice">No font with full Latin and Cyrillic coverage is '
+    "installed; run <code>./fonts/download_fonts.sh</code>.</p>"
 )
 
 
@@ -871,6 +881,27 @@ def faq_page_ld(faq: tuple[tuple[str, str], ...]) -> dict:
     }
 
 
+GENERIC_OG_IMAGE = "og-image.png"
+
+
+def og_image_name(year: int) -> str:
+    """The social preview image the image build makes for year."""
+    return f"og-image-{year}.png"
+
+
+def og_image_path(year: int) -> str:
+    """The URL path of the social preview image for year: the image build's
+    og-image-<year>.png when present, else the committed generic one.
+
+    Checked on every call (one stat), so the image follows the default year
+    when 1 October passes without a restart.
+    """
+    name = og_image_name(year)
+    if not (STATIC_DIR / name).is_file():
+        name = GENERIC_OG_IMAGE
+    return f"/static/{name}"
+
+
 def render_home_page(year: int) -> str:
     """The home page HTML, offering a calendar for year."""
     description = PAGE_DESCRIPTION.format(year=year)
@@ -880,6 +911,7 @@ def render_home_page(year: int) -> str:
             "base_url": BASE_URL,
             "page_title": PAGE_TITLE.format(year=year),
             "page_description": description,
+            "og_image_path": og_image_path(year),
             "og_image_alt": OG_IMAGE_ALT.format(year=year),
             "year": year,
             "min_year": MIN_YEAR,

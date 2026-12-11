@@ -449,19 +449,46 @@ _MONTH_NUMBERS = {abbr.lower(): n for n, abbr in enumerate(MONTH_ABBR, start=1)}
 _LEAP_YEAR_DAYS = [(d.month, d.day)
                    for d in (date(2000, 1, 1) + timedelta(n) for n in range(366))]
 _LEAP_YEAR_INDEX = {md: i for i, md in enumerate(_LEAP_YEAR_DAYS)}
-# DDmmm, DDmmm-DDmmm or DD-DDmmm, whitespace, then the event text.
-_EVENT_LINE = re.compile(r"^(\d{2})([a-zA-Z]{3})?(?:-(\d{2})([a-zA-Z]{3}))?\s+(.+)$")
+# A date token: DDmmm, mmmDD, or a bare DD (only as the start of DD-DDmmm).
+_DATE_TOKEN = r"(?:\d{2}[a-zA-Z]{3}|[a-zA-Z]{3}\d{2}|\d{2})"
+# One date or a range of two, whitespace, then the event text.
+_EVENT_LINE = re.compile(rf"^({_DATE_TOKEN}(?:-{_DATE_TOKEN})?)\s+(.+)$")
+_DAY_FIRST = re.compile(r"(\d{2})([a-zA-Z]{3})")
+_MONTH_FIRST = re.compile(r"([a-zA-Z]{3})(\d{2})")
 
 
-def _line_days(match: re.Match, year: int) -> list[tuple[int, int]] | None:
+def _month_day(token: str) -> tuple[str, str] | None:
+    """(month name, day digits) of a DDmmm or mmmDD date, else None."""
+    if match := _DAY_FIRST.fullmatch(token):
+        return match[2], match[1]
+    if match := _MONTH_FIRST.fullmatch(token):
+        return match[1], match[2]
+    return None
+
+
+def _line_dates(dates: str) -> tuple[tuple[str, str], tuple[str, str]] | None:
+    """(start, end) of an event line's dates as (month name, day digits), or
+    None if they don't follow the format: DDmmm or mmmDD, either form at
+    either end of a range, or DD-DDmmm, which takes the end's month.
+    """
+    first, _, second = dates.partition("-")
+    start = _month_day(first)
+    if not second:
+        return (start, start) if start else None
+    end = _month_day(second)
+    if start is None and end and _DAY_FIRST.fullmatch(second):
+        start = (end[0], first)
+    return (start, end) if start and end else None
+
+
+def _line_days(dates: tuple[tuple[str, str], tuple[str, str]],
+               year: int) -> list[tuple[int, int]] | None:
     """The days an event line covers, in order, or None if its dates are invalid.
 
     A range runs start to end within one year; reversed ranges are invalid.
     29 Feb inside a range is kept only in leap years.
     """
-    day1, month1, day2, month2, _ = match.groups()
-    start = (_MONTH_NUMBERS.get((month1 or month2).lower()), int(day1))
-    end = start if day2 is None else (_MONTH_NUMBERS.get(month2.lower()), int(day2))
+    start, end = ((_MONTH_NUMBERS.get(name.lower()), int(day)) for name, day in dates)
     if not all(m and is_valid_month_day(m, d) for m, d in (start, end)):
         return None
     first, last = _LEAP_YEAR_INDEX[start], _LEAP_YEAR_INDEX[end]
@@ -486,7 +513,8 @@ def parse_events_text(text: str, year: int) -> Events:
     """Parse events text and return dictionary of events by (month, day).
 
     Lines are "DDmmm  text" for one day, or "DDmmm-DDmmm  text" (short form
-    "DD-DDmmm  text" within a month) for every day of a range. Only the first
+    "DD-DDmmm  text" within a month) for every day of a range; a date may
+    also be written mmmDD ("jan05"), at either end of a range. Only the first
     MAX_EVENT_LINES lines that are not blank or comments are parsed, and each
     day keeps at most MAX_EVENTS_PER_DAY events, in file order, so the result
     is bounded whatever the input size.
@@ -516,12 +544,13 @@ def parse_events_text(text: str, year: int) -> Events:
         parsed += 1
 
         match = _EVENT_LINE.match(line)
-        if match and (match[2] or match[4]):
-            days = _line_days(match, year)
+        dates = _line_dates(match[1]) if match else None
+        if dates:
+            days = _line_days(dates, year)
             if days:
                 if len(days) > 1:
                     ranges += 1
-                day_events = _day_events(match[5][:MAX_EVENT_LENGTH], len(days), ranges)
+                day_events = _day_events(match[2][:MAX_EVENT_LENGTH], len(days), ranges)
                 started = False  # a range whose start day is full starts later
                 for md, event in zip(days, day_events):
                     kept = events.setdefault(md, [])
@@ -633,9 +662,9 @@ def wrap_event(
     Only the first MAX_EVENT_LENGTH characters are considered. If text does
     not fit (or was cut by that cap), the last line ends with an ellipsis via
     fit_text. Each word is measured once and line widths are summed, and a
-    word wider than a line is split by binary search, the broken part ending
-    in a hyphen ("Международ-" / "ный"), so the cost is
-    O(MAX_EVENT_LENGTH * log MAX_EVENT_LENGTH) whatever len(text) is.
+    word wider than a line is split by binary search (see _break_word), so
+    the cost is O(MAX_EVENT_LENGTH * log MAX_EVENT_LENGTH) whatever
+    len(text) is.
     """
 
     def width(s: str) -> float:
@@ -646,16 +675,15 @@ def wrap_event(
     space = width(" ")
     lines: list[str] = []
     line, line_width = "", 0.0
-    hyphenated = False  # the last line ends in a word broken by a hyphen
+    broken = None  # the head of the word the last line breaks, if it does
     i = 0
     while i < len(words) and len(lines) < max_lines:
         word = words[i]
         word_width = width(word)
         if not line and word_width > max_width:  # split an over-long word
-            head = _longest_fitting_prefix(word, width, max_width)
-            lines.append(head + HYPHEN)
-            words[i] = word[len(head):]
-            hyphenated = True
+            broken, drawn = _break_word(word, width, max_width)
+            lines.append(drawn)
+            words[i] = word[len(broken):]
         elif not line:
             line, line_width = word, word_width
             i += 1
@@ -664,15 +692,15 @@ def wrap_event(
             i += 1
         else:
             lines.append(line)
-            line, hyphenated = "", False
+            line, broken = "", None
     if line:  # words ran out with lines to spare
         lines.append(line)
-        hyphenated = False
+        broken = None
 
     rest = " ".join(words[i:])
     if lines and rest:  # the next word does not fit, so fit_text truncates
-        if hyphenated:  # continue the broken word, without hyphen or space
-            joined = lines[-1].removesuffix(HYPHEN) + rest
+        if broken is not None:  # continue the broken word, without added hyphen or space
+            joined = broken + rest
         else:
             joined = f"{lines[-1]} {rest}"
         lines[-1] = fit_text(joined, font, size, max_width)
@@ -684,16 +712,42 @@ def wrap_event(
     return lines
 
 
-def _longest_fitting_prefix(word: str, width, max_width: float) -> str:
-    """Longest prefix of word (at least one character) that fits with a hyphen."""
-    lo, hi = 1, len(word)
+BREAK_AFTER = "-/"  # a word wider than a line breaks after these first
+MIN_FRAGMENT = 2  # characters of a broken word left on either side
+
+
+def _break_word(word: str, width, max_width: float) -> tuple[str, str]:
+    """Split a word wider than a line: (head, the head as drawn).
+
+    Breaks after the last hyphen or slash that fits, adding nothing;
+    otherwise after the longest prefix that fits with a hyphen drawn after
+    it, except a digit-only prefix, drawn without one. Each side keeps at
+    least MIN_FRAGMENT characters; on a line too narrow for that, the head is
+    the longest prefix fitting with a hyphen, at least one character.
+    """
+    fits = _longest_prefix(word, len(word), lambda p: width(p) <= max_width)
+    last = min(fits, len(word) - MIN_FRAGMENT)
+    for end in range(last, MIN_FRAGMENT - 1, -1):
+        if word[end - 1] in BREAK_AFTER:
+            return word[:end], word[:end]
+    hyphened = _longest_prefix(word, fits, lambda p: width(p + HYPHEN) <= max_width)
+    end = min(hyphened, len(word) - MIN_FRAGMENT)
+    if end < MIN_FRAGMENT:
+        end = hyphened
+    head = word[:end]
+    return head, head if head.isdecimal() else head + HYPHEN
+
+
+def _longest_prefix(word: str, hi: int, fits) -> int:
+    """Length of the longest prefix of word, from 1 to hi, that fits (1 if none)."""
+    lo = 1
     while lo < hi:
         mid = (lo + hi + 1) // 2
-        if width(word[:mid] + HYPHEN) <= max_width:
+        if fits(word[:mid]):
             lo = mid
         else:
             hi = mid - 1
-    return word[:lo]
+    return lo
 
 
 def event_labels(day_events: list[DayEvent], first_in_row: bool) -> list[tuple[str, bool]]:

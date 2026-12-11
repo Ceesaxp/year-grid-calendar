@@ -21,11 +21,17 @@ dev = [
     "pytest>=8.0",
     "httpx>=0.27",
     {include-group = "webfonts"},
+    {include-group = "ogimage"},
 ]
 # Build-time only: web/build_webfonts.py subsets the TTFs to WOFF2.
 # Not installed in the runtime image (uv sync --no-dev).
 webfonts = [
     "fonttools[woff]==4.65.0",  # newest release supporting Python 3.10
+]
+# Build-time only: scripts/make_og_image.py renders the og-image-<year>.png
+# social previews in the image's ogimage stage. Not in the runtime image.
+ogimage = [
+    "pymupdf==1.28.2",  # newest release supporting Python 3.10
 ]
 
 [tool.pytest.ini_options]

@@ -176,7 +176,14 @@ DESCRIPTION_2031 = ("Make a printable 2031 wall calendar: every day of the year 
 
 
 @pytest.fixture
-def seo_page(client, frozen_today):
+def no_year_og_images(monkeypatch, tmp_path):
+    """A static dir with no og-image-<year>.png, as in a checkout without built images."""
+    monkeypatch.setattr(web_app, "STATIC_DIR", tmp_path)
+    return tmp_path
+
+
+@pytest.fixture
+def seo_page(client, frozen_today, no_year_og_images):
     return client.get("/").text
 
 
@@ -214,6 +221,35 @@ def test_canonical_open_graph_and_twitter_tags(seo_page):
     assert meta(seo_page, "name", "twitter:image") == f"{base}/static/og-image.png"
     assert meta(seo_page, "name", "twitter:image:alt") == meta(
         seo_page, "property", "og:image:alt")
+
+
+def test_social_images_point_at_the_default_years_image_when_it_exists(
+        client, frozen_today, no_year_og_images):
+    (no_year_og_images / "og-image-2031.png").write_bytes(b"png")
+    page = client.get("/").text
+    expected = f"{web_app.BASE_URL}/static/og-image-2031.png"
+    assert meta(page, "property", "og:image") == expected
+    assert meta(page, "name", "twitter:image") == expected
+
+
+def test_social_images_fall_back_to_the_generic_image_without_the_default_years(
+        client, frozen_today, no_year_og_images):
+    (no_year_og_images / "og-image-2030.png").write_bytes(b"png")
+    (no_year_og_images / "og-image-2032.png").write_bytes(b"png")
+    page = client.get("/").text
+    expected = f"{web_app.BASE_URL}/static/og-image.png"
+    assert meta(page, "property", "og:image") == expected
+    assert meta(page, "name", "twitter:image") == expected
+
+
+def test_social_image_follows_the_default_year_when_1_october_passes(
+        client, monkeypatch, no_year_og_images):
+    for year in (2030, 2031):
+        (no_year_og_images / f"og-image-{year}.png").write_bytes(b"png")
+    monkeypatch.setattr(web_app, "today_utc", lambda: date(2030, 9, 30))
+    assert meta(client.get("/").text, "property", "og:image").endswith("/og-image-2030.png")
+    monkeypatch.setattr(web_app, "today_utc", lambda: date(2030, 10, 1))
+    assert meta(client.get("/").text, "property", "og:image").endswith("/og-image-2031.png")
 
 
 def json_ld_blocks(page):

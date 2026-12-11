@@ -15,14 +15,15 @@ year-grid-calendar/
 │   ├── templates/                # Page templates (string.Template)
 │   │   └── index.html            # Home page: the maker and the help sections
 │   ├── build_webfonts.py         # Build step: WOFF2 subsets of the TTFs
-│   ├── static/                   # Icons, manifest, og-image.png and:
+│   ├── static/                   # Icons, manifest, og-image.png (fallback) and:
 │   │   ├── site.css              # The page's styles, @font-face and the sheet
 │   │   ├── preview.js            # Live sheet preview; mirrors calendar_core
 │   │   ├── app.js                # Download: posts the form, saves the PDF
+│   │   ├── og-image-<year>.png   # Built social images (gitignored; made in Docker)
 │   │   └── fonts/                # Built *.woff2 (gitignored; made in Docker)
 │   └── Dockerfile                # Container definition for web service
 │
-├── scripts/make_og_image.py      # One-off: renders web/static/og-image.png
+├── scripts/make_og_image.py      # Build step: renders the social preview images
 │
 ├── main.py                       # CLI entry point
 ├── events.txt                    # Example events file
@@ -131,8 +132,12 @@ on), `events_text`, `events_file`.
 2. `deps` - `uv sync --frozen --no-dev` of the runtime dependencies
 3. `webfonts` - `uv sync --only-group webfonts` (fontTools) and runs
    `web/build_webfonts.py` on the verified TTFs
-4. runtime - the venv, `src/`, `web/`, the TTFs and the `.woff2` files only
-   (no uv, no fontTools), running as uid 1000
+4. `ogimage` - Debian slim; `uv sync --no-dev --group ogimage` (PyMuPDF)
+   and runs `scripts/make_og_image.py --out-dir` for the default year and
+   the next
+5. runtime - the venv, `src/`, `web/`, the TTFs, the `.woff2` files and the
+   `og-image-<year>.png` files only (no uv, no fontTools, no PyMuPDF),
+   running as uid 1000
 
 **Build argument**: `APP_BUILD_DATE` (set by `scripts/deploy-do.sh` from
 `date -u +%F`) becomes the env var used for the sitemap's `<lastmod>`.

@@ -1,5 +1,6 @@
 # Dockerfile for Digital Ocean App Platform (and the docker-compose image)
-# Alpine-based multi-stage build. Runtime dependencies come from uv.lock.
+# Alpine-based multi-stage build (the ogimage build stage is Debian slim).
+# Runtime dependencies come from uv.lock.
 
 # Stage 1: Download fonts and verify them against fonts/SHA256SUMS
 FROM alpine:3.23 AS fonts
@@ -45,7 +46,32 @@ COPY web/build_webfonts.py /build/web/build_webfonts.py
 COPY --from=fonts /app/fonts/*.ttf /build/fonts/
 RUN /build/.venv/bin/python web/build_webfonts.py fonts /build/webfonts
 
-# Stage 4: Runtime (no uv, no build tools)
+# Stage 4: Social preview images, og-image-<year>.png for the default year at
+# build time and the next; the page links the one for its default year.
+# PyMuPDF lives only in this stage's venv. Debian slim, not Alpine: PyMuPDF
+# has no musllinux wheel for arm64. The runtime gets the PNGs alone.
+FROM python:3.12-slim AS ogimage
+
+COPY --from=ghcr.io/astral-sh/uv:0.13.14 /uv /bin/uv
+
+ENV UV_PYTHON_DOWNLOADS=never \
+    UV_PYTHON=/usr/local/bin/python3.12 \
+    UV_PROJECT_ENVIRONMENT=/build/.venv \
+    UV_LINK_MODE=copy
+
+WORKDIR /build
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --group ogimage --no-install-project
+COPY src/ /build/src/
+COPY web/ /build/web/
+COPY scripts/make_og_image.py /build/scripts/make_og_image.py
+COPY --from=fonts /app/fonts/*.ttf /build/fonts/
+# The years come from the clock, so a cached layer keeps old years: a new
+# APP_BUILD_DATE (deploy-do.sh passes today's) re-runs this step.
+ARG APP_BUILD_DATE=""
+RUN /build/.venv/bin/python scripts/make_og_image.py --fonts-dir fonts --out-dir /build/og
+
+# Stage 5: Runtime (no uv, no build tools)
 FROM python:3.12-alpine
 
 WORKDIR /app
@@ -59,6 +85,7 @@ COPY web/ /app/web/
 # Verified fonts from the fonts stage
 COPY --from=fonts /app/fonts/*.ttf /app/fonts/
 COPY --from=webfonts /build/webfonts/*.woff2 /app/web/static/fonts/
+COPY --from=ogimage /build/og/og-image-*.png /app/web/static/
 
 # Non-root user; /app stays root-owned so the app cannot modify its own code
 RUN adduser -D -u 1000 appuser

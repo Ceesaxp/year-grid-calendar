@@ -105,6 +105,32 @@ def test_should_accept_short_range_form_within_one_month():
             == parse_events_text("10jul-24jul  Vacation\n", 2026))
 
 
+def test_should_accept_month_first_dates_in_any_case():
+    assert (parse_events_text("jan05  a\nFEB14  b\nMar08  c\n", 2026)
+            == parse_events_text("05jan  a\n14feb  b\n08mar  c\n", 2026))
+
+
+def test_should_accept_either_date_form_at_either_end_of_a_range():
+    expected = parse_events_text("05jan-10jan  Trip\n", 2026)
+    for line in ("jan05-jan10", "05jan-jan10", "jan05-10JAN", "Jan05-JAN10"):
+        assert parse_events_text(f"{line}  Trip\n", 2026) == expected, line
+
+
+def test_should_reject_impossible_month_first_dates():
+    text = "apr31  Nope\njan00  Zero\nfeb30  Nope\ndec32  Nope\nxyz01  Nope\njan05-feb30  Bad\n"
+    assert parse_events_text(text, 2026) == {}
+
+
+def test_should_still_skip_numeric_iso_and_other_date_forms_as_unparseable(caplog):
+    caplog.set_level(logging.DEBUG, logger="calendar_core")
+    lines = ["2027-03-08  ISO", "08.03  Dots", "08/03  Slash", "08-03  Dash",
+             "10-jan24  Short month first", "jan05-10  Bare end", "jan5  One digit",
+             "5jan  One digit", "jan05jan  Both", "january05  Long"]
+    assert parse_events_text("\n".join(lines), 2026) == {}
+    debug = [r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG]
+    assert debug == [f"Events line {n}: unparseable" for n in range(1, len(lines) + 1)]
+
+
 def test_should_run_a_range_across_a_month_boundary():
     events = parse_events_text("30jan-02FEB  Trip\n", 2026)
     assert range_positions(events, "Trip") == {

@@ -28,7 +28,8 @@ PREVIEW_JS = Path(__file__).resolve().parent.parent / "web" / "static" / "previe
 
 # Loads preview.js in a context with no DOM and calls YGCPreview[name](...args).
 # A "measure" argument of "__measure__" becomes the stub metric: one unit per
-# code point; {"__bytes__": [...]} becomes an ArrayBuffer, as FileReader gives.
+# code point; "__weighted__" becomes WEIGHTED_JS (see weighted_width);
+# {"__bytes__": [...]} becomes an ArrayBuffer, as FileReader gives.
 HARNESS = r"""
 const fs = require('fs');
 const vm = require('vm');
@@ -37,13 +38,24 @@ const sandbox = { TextDecoder };
 vm.runInNewContext(fs.readFileSync(file, 'utf8'), sandbox);
 const api = sandbox.YGCPreview;
 const measure = (s) => Array.from(s).length;
-const arg = (a) => (a === '__measure__' ? measure
+const NARROW = "il.,'-/|!", WIDE = "MWmwШЩЖЮМшщжю";
+const weighted = (s) => Array.from(s).reduce((n, ch) => n + (NARROW.includes(ch) ? 1
+  : WIDE.includes(ch) ? 3 : ch.codePointAt(0) > 0xFFFF ? 4 : 2), 0);
+const arg = (a) => (a === '__measure__' ? measure : a === '__weighted__' ? weighted
   : a && a.__bytes__ ? new Uint8Array(a.__bytes__).buffer : a);
 const result = api[name](...args.map(arg));
 console.log(JSON.stringify(result === undefined ? null : result));
 """
 
 MEASURE = "__measure__"
+WEIGHTED = "__weighted__"
+NARROW, WIDE = "il.,'-/|!", "MWmwШЩЖЮМшщжю"
+
+
+def weighted_width(s: str) -> float:
+    """The harness's weighted metric: narrow 1, wide 3, astral 4, others 2."""
+    return float(sum(1 if ch in NARROW else 3 if ch in WIDE else
+                     4 if ord(ch) > 0xFFFF else 2 for ch in s))
 
 
 def node_or_skip():
@@ -119,6 +131,13 @@ def test_should_mark_range_days_start_mid_end_with_one_range_id():
 
 def test_should_accept_the_short_range_form():
     assert parse("10-24jul  Vacation\n") == parse("10jul-24jul  Vacation\n")
+
+
+def test_should_accept_month_first_dates_at_either_end_of_a_range():
+    assert parse("jan05  a\nFEB14  b\n") == parse("05jan  a\n14feb  b\n")
+    expected = parse("05jan-10jan  Trip\n")
+    for line in ("jan05-jan10", "05jan-jan10", "jan05-10JAN"):
+        assert parse(f"{line}  Trip\n") == expected, line
 
 
 def test_should_skip_reversed_year_wrapping_and_invalid_ranges():
@@ -203,6 +222,45 @@ def test_lines_wrap_words_hyphenate_long_ones_and_end_in_an_ellipsis():
     assert call("wrapEvent", "aa bb cc dd ee ff gg", 5, MEASURE, 2) == ["aa bb", "cc d…"]
 
 
+# (text, metric, width, max lines, expected lines)
+WRAP_CASES = [
+    # an over-long word breaks mid-word with a drawn hyphen
+    ("abcdefghij", MEASURE, 5, 3, ["abcd-", "efgh-", "ij"]),
+    # (a) prefer the word's own hyphen or slash, adding nothing
+    ("abc-defghij", MEASURE, 5, 3, ["abc-", "defg-", "hij"]),
+    ("and/or-whatever", MEASURE, 5, 3, ["and/", "or-", "what…"]),
+    ("x-abcdefgh", MEASURE, 5, 3, ["x-", "abcd-", "efgh"]),
+    ("Мероприятие-презентация", MEASURE, 13, 3, ["Мероприятие-", "презентация"]),
+    # (c) never one character alone: the head gives one up to the tail
+    ("abcdefg", WEIGHTED, 13, 3, ["abcde-", "fg"]),
+    ("Международный", WEIGHTED, 22, 3, ["Междунаро-", "дный"]),
+    # (c) too narrow for two characters and a hyphen: break as before
+    ("abcdef", MEASURE, 2, 3, ["a-", "b-", "c…"]),
+    # (d) no hyphen after a digit-only head
+    ("1234567890", MEASURE, 5, 3, ["1234", "5678", "90"]),
+    ("12345678901234", MEASURE, 5, 2, ["1234", "5678…"]),
+    ("ab12345678", MEASURE, 5, 3, ["ab12-", "3456", "78"]),
+    # truncation keeps the word's own hyphen before the ellipsis
+    ("aaaa-bbbb-cccc-dddd", MEASURE, 6, 2, ["aaaa-", "bbbb-…"]),
+    ("😀😀😀😀😀😀😀", MEASURE, 5, 3, ["😀😀😀😀-", "😀😀😀"]),
+]
+
+
+@pytest.mark.parametrize("text, metric, width, max_lines, expected", WRAP_CASES)
+def test_wrap_event_breaks_long_words_by_the_hyphen_rules(
+        monkeypatch, text, metric, width, max_lines, expected):
+    measure = weighted_width if metric == WEIGHTED else (lambda s: float(len(s)))
+    monkeypatch.setattr(calendar_core.pdfmetrics, "stringWidth",
+                        lambda s, font, size: measure(s))
+    assert calendar_core.wrap_event(text, "F", 8, width, max_lines) == expected
+
+
+@pytest.mark.parametrize("text, metric, width, max_lines, expected", WRAP_CASES)
+def test_wrapEvent_breaks_long_words_by_the_hyphen_rules(
+        text, metric, width, max_lines, expected):
+    assert call("wrapEvent", text, width, metric, max_lines) == expected
+
+
 # --- parity with calendar_core ----------------------------------------------
 
 PARITY_TEXT = """01jan  New Year
@@ -219,6 +277,10 @@ PARITY_TEXT = """01jan  New Year
 11jul  Pick up parcel
 05jan  Supercalifragilisticexpialidocious
 20jan-05feb  Long trip
+jan07  Мероприятие-презентация-конференция
+05feb  Supercalifragilisticexpialidocious party
+mar10-mar12  Trip
+16mar  Zoom-созвон/meeting at 10:30, ref 0123456789012345
 24jul-10jul  Reversed
 28dec-03jan  Wraps
 31apr  Bad
@@ -234,7 +296,7 @@ def stub_metric(monkeypatch):
                         lambda s, font, size: float(len(s)))
 
 
-def python_sheet_lines(text, year):
+def python_sheet_lines(text, year, width=WIDTH):
     events = parse_events_text(text, year)
     cells = generate_calendar_cells(year, events)
     starts = first_day_indices(cells)
@@ -246,8 +308,52 @@ def python_sheet_lines(text, year):
         labels = event_labels(day_events, index in starts)
         hidden = events.dropped.get((day.month, day.day), 0)
         sheet.append([[line, muted] for line, muted in
-                      event_lines(labels, "F", 8, WIDTH, hidden=hidden)])
+                      event_lines(labels, "F", 8, width, hidden=hidden)])
     return sheet
+
+
+HYPHEN_TEXTS = [
+    "Мероприятие-презентация-конференция",
+    "Supercalifragilisticexpialidocious party",
+    "Zoom-созвон/meeting at 10:30 about 2027-03-08",
+    "Phone 0123456789012345 call",
+    "Wi-Fi/LAN Международный-день Ш-Щ ii-ll",
+    "😀😀😀-😀😀😀😀😀😀/😀😀",
+    "a-b c/d ab-cd abc/def a- -b",
+    "МММММММММ-WWWWWWWW/iiiiiiiii",
+]
+
+WRAP_HARNESS = r"""
+const fs = require('fs');
+const vm = require('vm');
+const [file, cases] = [process.argv[1], JSON.parse(process.argv[2])];
+const sandbox = {};
+vm.runInNewContext(fs.readFileSync(file, 'utf8'), sandbox);
+const NARROW = "il.,'-/|!", WIDE = "MWmwШЩЖЮМшщжю";
+const metrics = {
+  __measure__: (s) => Array.from(s).length,
+  __weighted__: (s) => Array.from(s).reduce((n, ch) => n + (NARROW.includes(ch) ? 1
+    : WIDE.includes(ch) ? 3 : ch.codePointAt(0) > 0xFFFF ? 4 : 2), 0),
+};
+console.log(JSON.stringify(cases.map(([text, metric, width, maxLines]) =>
+  sandbox.YGCPreview.wrapEvent(text, width, metrics[metric], maxLines))));
+"""
+
+
+@pytest.mark.parametrize("metric", [MEASURE, WEIGHTED])
+def test_wrap_matches_calendar_core_on_long_words(monkeypatch, metric):
+    measure = weighted_width if metric == WEIGHTED else (lambda s: float(len(s)))
+    monkeypatch.setattr(calendar_core.pdfmetrics, "stringWidth",
+                        lambda s, font, size: measure(s))
+    cases = [[text, metric, width, max_lines] for text in HYPHEN_TEXTS
+             for width in range(1, 30) for max_lines in (1, 2, 3)]
+    out = subprocess.run([node_or_skip(), "-e", WRAP_HARNESS, str(PREVIEW_JS),
+                          json.dumps(cases)], capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    expected = [calendar_core.wrap_event(text, "F", 8, width, max_lines)
+                for text, _, width, max_lines in cases]
+    for case, js, py in zip(cases, json.loads(out.stdout), expected):
+        assert js == py, case
 
 
 @pytest.mark.parametrize("year", [2026, 2028])
@@ -255,10 +361,54 @@ def test_parser_matches_calendar_core(year):
     assert parse(PARITY_TEXT, year) == as_js(parse_events_text(PARITY_TEXT, year))
 
 
+DATE_FORMS_TEXT = """jan05  Month first
+FEB14  Upper case
+05mar-mar07  Mixed range
+apr10-12apr  Mixed range the other way
+jun01-jun03  Month first range
+jan30-feb02  Across months
+feb27-mar02  Over Feb 29
+feb29  Leap day
+feb30  Bad day
+30feb  Bad day
+apr31  Bad day
+jan00  Zero
+dec32  Too big
+xyz01  Bad month
+jan05-feb30  Bad end
+jul24-jul10  Reversed
+dec28-jan03  Wraps
+10-jul24  Short form with month first
+jan05-10  Bare end
+2027-03-08  ISO
+08.03  Dots
+08/03  Slash
+08-03  Dash
+jan5  One digit
+january05  Long month
+mar٠٥  Arabic-Indic digits
+"""
+
+
+@pytest.mark.parametrize("year", [2026, 2028])
+def test_parser_matches_calendar_core_on_both_date_forms(year):
+    expected = as_js(parse_events_text(DATE_FORMS_TEXT, year))
+    assert parse(DATE_FORMS_TEXT, year) == expected
+    assert len(expected["days"]) > 10
+
+
 @pytest.mark.parametrize("year", [2026, 2028])
 def test_every_days_lines_match_calendar_core(stub_metric, year):
     expected = python_sheet_lines(PARITY_TEXT, year)
     assert call("sheetLines", year, PARITY_TEXT, WIDTH, MEASURE) == expected
+
+
+def test_every_days_lines_match_calendar_core_with_a_weighted_metric(monkeypatch):
+    monkeypatch.setattr(calendar_core.pdfmetrics, "stringWidth",
+                        lambda s, font, size: weighted_width(s))
+    for width in (9, 17, 25):
+        expected = python_sheet_lines(PARITY_TEXT, 2026, width)
+        assert call("sheetLines", 2026, PARITY_TEXT, width, WEIGHTED) == expected, width
 
 
 # --- the events file ------------------------------------------------------------

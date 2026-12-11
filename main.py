@@ -103,7 +103,7 @@ def parse_args():
         type=str,
         default=None,
         help="Events file path (lines: DDMMM, DDMMM-DDMMM or DD-DDMMM, then the "
-        "event description)",
+        "event description; MMMDD also works for any full date)",
     )
     parser.add_argument(
         "-o",

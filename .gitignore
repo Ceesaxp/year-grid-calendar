@@ -37,3 +37,6 @@ doc/mockups/**/fonts/*.ttf
 
 # WOFF2 subsets built by web/build_webfonts.py (see doc/LOCAL_DEV.md)
 web/static/fonts/
+
+# Built by scripts/make_og_image.py --out-dir (the image build makes its own)
+web/static/og-image-*.png

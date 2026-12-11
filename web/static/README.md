@@ -6,7 +6,20 @@ This directory contains static files for the Year Grid Calendar web application.
 
 ### Icons
 
-All icons have been generated with a calendar theme (📅) on a purple/blue background (#667eea).
+The icons draw the printed sheet in the site palette (`site.css`): a white
+sheet holding a small grid in the calendar's 31-column logic, a black
+month-start rule and a pair of red weekend cells. No text and no emoji.
+
+- **Favicons** (16, 32, 48 px): the grid fills the square and its black frame
+  is the icon's edge, so it reads on light and dark tabs. Fewer, larger cells
+  the smaller the icon: 3x3 at 16 px, 4x4 at 32 px, 5x5 at 48 px.
+- **Larger icons** (96 px and up): the sheet, with a flat shadow, on the
+  concrete-grey wall (`--wall`, #E3E4E0), opaque and full-bleed. The Android
+  icons keep the sheet inside the maskable safe zone (a centred circle 80% of
+  the icon wide) and are listed in the manifest as `"purpose": "any maskable"`.
+
+Every icon is drawn on whole pixels with no antialiasing, so it holds only
+palette colours.
 
 **Apple Touch Icons:**
 - `apple-touch-icon.png` (180x180) - Main iOS home screen icon
@@ -17,14 +30,14 @@ All icons have been generated with a calendar theme (📅) on a purple/blue back
 - `apple-touch-icon-180x180.png` (180x180) - iPhone X and newer
 
 **Favicons:**
-- `favicon.ico` - Multi-size ICO file (16x16, 32x32)
+- `favicon.ico` - Multi-size ICO file (16x16, 32x32, 48x48)
 - `favicon-16x16.png` - Small favicon
 - `favicon-32x32.png` - Standard favicon
 - `favicon-96x96.png` - Large favicon
 
 **Android Chrome Icons:**
-- `android-chrome-192x192.png` (192x192) - Android home screen
-- `android-chrome-512x512.png` (512x512) - Android splash screen
+- `android-chrome-192x192.png` (192x192) - Android home screen (maskable)
+- `android-chrome-512x512.png` (512x512) - Android splash screen (maskable)
 
 ### PWA Support
 
@@ -36,41 +49,22 @@ All icons have been generated with a calendar theme (📅) on a purple/blue back
 
 ## Regenerating Icons
 
-If you want to customize the icons:
+`generate-icons.py` draws every icon from code with Pillow and reads its
+colours from `site.css`. From the repository root:
 
-1. Install Pillow (optional dependency):
-   ```bash
-   uv pip install Pillow
-   # or
-   pip install Pillow
-   ```
+```bash
+uv run --with pillow web/static/generate-icons.py
+```
 
-2. Edit `generate-icons.py` to customize:
-   - `BACKGROUND_COLOR` - Change icon background color
-   - `EMOJI` - Change emoji (or it falls back to simple calendar grid)
-   - `SIZES` - Add/remove icon sizes
+It rewrites the PNGs and `favicon.ico` in place; commit them with the script.
+To change the motif, edit the `SMALL_GRIDS` table (per favicon size: columns,
+rows, red cells, the month-start rule's cell) or `LARGE_GRID`, `GRID_SPAN` and
+`MASKABLE_GRID_SPAN` for the larger icons. `tests/test_icons.py` checks sizes,
+the ICO's images, the palette and the maskable safe zone.
 
-3. Run the generator:
-   ```bash
-   python3 generate-icons.py
-   ```
-
-## Browser Support
-
-These icons provide optimal display across:
-- ✅ iOS Safari (all versions)
-- ✅ Android Chrome
-- ✅ Desktop Chrome/Firefox/Safari/Edge
-- ✅ PWA installations
-- ✅ Bookmark icons
-- ✅ Tab favicons
-
-## File Sizes
-
-Total: ~200KB (all icons combined)
-- Favicons: ~5KB each
-- Apple icons: ~10-40KB each
-- Android icons: ~15-60KB each
+Icons are served from unversioned URLs with `Cache-Control: public,
+max-age=86400`, so browsers may show the old icon for up to a day after a
+change (longer in their own favicon caches).
 
 ## Usage
 
@@ -79,13 +73,13 @@ Icons are automatically served by FastAPI's StaticFiles middleware and reference
 ## Notes
 
 - Icons use PNG format (except favicon.ico)
-- All icons optimized for file size
-- Transparent backgrounds not used (solid color for better visibility)
-- Calendar emoji requires system font support (falls back to grid design)
+- All icons are opaque RGB: iOS paints transparency black, and maskable icons
+  need a full-bleed background
 - Icons work both online and offline (PWA)
 
 ## Related Files
 
 - `generate-icons.py` - Icon generation script
+- `site.css` - The palette the icons are drawn in
 - `manifest.json` - PWA manifest
 - `../app.py` - Web app that serves these files

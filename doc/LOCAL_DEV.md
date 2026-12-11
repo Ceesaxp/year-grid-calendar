@@ -187,6 +187,26 @@ Without the built WOFF2s the page still works: the custom font options keep
 their `data-family`, but the browser cannot load those faces, so the live
 preview draws in `sans-serif`. Build them with the command above.
 
+### Build the Social Preview Images
+
+The page's `og:image` and `twitter:image` point at
+`/static/og-image-<year>.png` for the default year when that file exists,
+else at the committed generic `og-image.png`. The Docker images build this
+year's and next year's; locally, without them, the page uses the fallback.
+To build them:
+
+```bash
+./fonts/download_fonts.sh                       # once, if fonts/*.ttf are missing
+uv run --group ogimage python scripts/make_og_image.py --out-dir web/static
+```
+
+`--years 2027 2028` picks the years (default: the default year and the next).
+The script needs the `ogimage` dependency group (PyMuPDF; `uv sync` installs
+it with `dev`) and PT Sans in `fonts/` or `$YGC_FONTS_DIR`. It writes only
+`og-image-<year>.png` files; they are gitignored. Without `--out-dir` it
+rewrites the generic `web/static/og-image.png` (`--year`, `--out`). Its test
+runs only when PyMuPDF and PT Sans are available.
+
 ## Troubleshooting
 
 ### Import Errors
@@ -257,7 +277,8 @@ Custom fonts work differently in the CLI and on the web:
 10jul-24jul  Vacation
 10-24jul  Same range, short form
 ```
-- Format: `DDMMM<spaces>Event description`, or a range `DDMMM-DDMMM` / `DD-DDMMM`
+- Format: `DDMMM<spaces>Event description`, or a range `DDMMM-DDMMM` / `DD-DDMMM`;
+  `MMMDD` (`jan05`) also works for any full date
 - Ranges that run backwards or across New Year are skipped
 - Only the first 1000 event lines and 10 events per day are kept
 - Month names are case-insensitive

@@ -128,6 +128,18 @@ def test_should_answer_429_with_retry_after_detail_and_security_headers(
     assert_security_headers(response)
 
 
+def test_should_close_the_connection_after_429_so_the_body_is_not_read(
+    client, monkeypatch
+):
+    monkeypatch.setattr(
+        web_app, "rate_limiter", web_app.SlidingWindowLimiter(max_requests=1, window=60)
+    )
+    assert generate(client).status_code == 200
+    response = generate(client)
+    assert response.status_code == 429
+    assert response.headers["connection"] == "close"
+
+
 def test_should_not_rate_limit_other_paths(client, monkeypatch):
     monkeypatch.setattr(
         web_app, "rate_limiter", web_app.SlidingWindowLimiter(max_requests=1, window=60)
@@ -282,6 +294,17 @@ def test_home_page_form_has_an_events_textarea_next_to_the_file_input(client):
     assert form.index('name="events_text"') < form.index('name="events_file"')
     events_format = re.search(r'<section id="events-format".*?</section>', html, re.S)[0]
     assert "28-30sep" in events_format  # the help shows the short range form
+
+
+def test_home_page_shows_day_first_dates_and_mentions_month_first_ones(client):
+    html = client.get("/").text
+    events_format = re.search(r'<section id="events-format".*?</section>', html, re.S)[0]
+    example = re.search(r"<pre><code>(.*?)</code></pre>", events_format, re.S)[1]
+    assert example.startswith("01jan")  # the example shows DDmmm only
+    assert not re.search(r"^[a-z]{3}\d{2}", example, re.M)
+    assert "<code>jan05</code>" in events_format
+    hint = re.search(r'<textarea id="events_text".*?<p class="hint">(.*?)</p>', html, re.S)[1]
+    assert hint.index("05jan") < hint.index("jan05")
 
 
 @pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
@@ -487,6 +510,30 @@ def test_unnormalised_asset_paths_never_get_the_immutable_policy(path):
     assert run_cache_middleware(path, 200, query) == ONE_DAY
 
 
+ONE_WEEK = b"public, max-age=604800"
+
+
+def test_year_named_og_images_are_cached_for_a_week():
+    assert run_cache_middleware("/static/og-image-2031.png", 200) == ONE_WEEK
+    assert run_cache_middleware("/static/og-image-2031.png", 304) == ONE_WEEK
+
+
+def test_the_generic_og_image_keeps_the_one_day_policy():
+    assert run_cache_middleware("/static/og-image.png", 200) == ONE_DAY
+
+
+@pytest.mark.parametrize("path", ["/static/og-image-31.png", "/static/og-image-2031.png.bak",
+                                  "/static/fonts/../og-image-2031.png",
+                                  "/static/./og-image-2031.png", "/static//og-image-2031.png",
+                                  "/static/x/og-image-2031.png"])
+def test_only_the_plain_year_og_image_path_gets_the_week_policy(path):
+    assert run_cache_middleware(path, 200) == ONE_DAY
+
+
+def test_a_missing_year_og_image_is_not_cached():
+    assert run_cache_middleware("/static/og-image-2031.png", 404) is None
+
+
 def test_a_missing_asset_with_a_hash_is_not_cached():
     query = f"v={current_hash('app.js')}".encode()
     assert run_cache_middleware("/static/app.js", 404, query) is None
@@ -591,6 +638,14 @@ def test_fonts_dir_with_only_prata_shows_the_notice_and_empty_menus(
     for select_id in ("font", "bold_font", "title_font"):
         assert _custom_font_values(html, select_id) == [], select_id
     assert web_app.FONT_NOTICE in html
+
+
+def test_font_notice_holds_when_only_fonts_lacking_coverage_are_present():
+    text = web_app.FONT_NOTICE
+    assert "bundled fonts are not installed" not in text
+    assert "No font with full Latin and Cyrillic coverage is installed" in text
+    assert "<code>./fonts/download_fonts.sh</code>" in text
+    assert "falls back to Helvetica" not in text  # a style may still use Prata
 
 
 def test_offered_fonts_hide_the_notice(client, monkeypatch):
