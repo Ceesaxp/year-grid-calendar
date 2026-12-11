@@ -65,6 +65,18 @@ def test_should_skip_comments_and_blank_lines():
     assert parse_events_text(text, 2026) == {(1, 2): [DayEvent("Real")]}
 
 
+def test_should_keep_several_events_on_one_day_in_file_order():
+    text = "01jan  New Year\n02jan  Other\n01JAN  Brunch\n01jan  Walk\n"
+    assert parse_events_text(text, 2026)[(1, 1)] == [
+        DayEvent("New Year"), DayEvent("Brunch"), DayEvent("Walk")]
+
+
+def test_should_keep_at_most_max_events_per_day_dropping_later_ones():
+    text = "".join(f"05may  e{i}\n" for i in range(25))
+    assert calendar_core.MAX_EVENTS_PER_DAY == 10
+    assert parse_events_text(text, 2026)[(5, 5)] == [DayEvent(f"e{i}") for i in range(10)]
+
+
 def test_should_parse_events_file_via_text_parser(tmp_path):
     path = tmp_path / "events.txt"
     path.write_text("25dec  Christmas\n", encoding="utf-8")

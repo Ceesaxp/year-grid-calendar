@@ -230,6 +230,7 @@ MARKER_FILL = 0.7  # month name length as a share of the cell height
 
 # Event text
 MAX_EVENT_LENGTH = 200  # characters kept per event at parse time
+MAX_EVENTS_PER_DAY = 10  # events kept per day; later ones are dropped
 ELLIPSIS = "…"
 HYPHEN = "-"  # ends the first part of a word broken across lines
 
@@ -337,7 +338,9 @@ def parse_events_text(text: str, year: int) -> Events:
             month = month_map.get(month_str.lower())
 
             if month and is_valid_month_day(month, day):
-                events[(month, day)] = [DayEvent(event_text[:MAX_EVENT_LENGTH])]
+                day_events = events.setdefault((month, day), [])
+                if len(day_events) < MAX_EVENTS_PER_DAY:
+                    day_events.append(DayEvent(event_text[:MAX_EVENT_LENGTH]))
                 continue
             logger.debug("Events line %d: invalid date", line_no)
         else:
