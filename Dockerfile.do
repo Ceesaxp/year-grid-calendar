@@ -1,5 +1,6 @@
 # Dockerfile for Digital Ocean App Platform (and the docker-compose image)
-# Alpine-based multi-stage build. Runtime dependencies come from uv.lock.
+# Alpine-based multi-stage build (the ogimage build stage is Debian slim).
+# Runtime dependencies come from uv.lock.
 
 # Stage 1: Download fonts and verify them against fonts/SHA256SUMS
 FROM alpine:3.23 AS fonts

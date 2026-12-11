@@ -44,6 +44,13 @@ The image build:
   on the verified TTFs. Only the resulting `web/static/fonts/*.woff2` reach
   the runtime image; fontTools does not. Local `web/static/fonts/` is
   excluded from the build context.
+- renders the social preview images in a separate `ogimage` stage (Debian
+  slim in both Dockerfiles, as PyMuPDF has no musl arm64 wheel): it installs
+  the runtime dependencies plus the `ogimage` group (PyMuPDF) and runs
+  `scripts/make_og_image.py --out-dir` for the default year and the next.
+  Only the resulting `web/static/og-image-<year>.png` reach the runtime
+  image; PyMuPDF does not. Local `og-image-<year>.png` files are excluded
+  from the build context.
 - sets `APP_BUILD_DATE` from the build argument of the same name.
   `scripts/deploy-do.sh` passes `--build-arg APP_BUILD_DATE="$(date -u +%F)"`.
   The sitemap's `<lastmod>` uses it; if it is unset or not a valid

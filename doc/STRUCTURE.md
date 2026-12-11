@@ -132,8 +132,12 @@ on), `events_text`, `events_file`.
 2. `deps` - `uv sync --frozen --no-dev` of the runtime dependencies
 3. `webfonts` - `uv sync --only-group webfonts` (fontTools) and runs
    `web/build_webfonts.py` on the verified TTFs
-4. runtime - the venv, `src/`, `web/`, the TTFs and the `.woff2` files only
-   (no uv, no fontTools), running as uid 1000
+4. `ogimage` - Debian slim; `uv sync --no-dev --group ogimage` (PyMuPDF)
+   and runs `scripts/make_og_image.py --out-dir` for the default year and
+   the next
+5. runtime - the venv, `src/`, `web/`, the TTFs, the `.woff2` files and the
+   `og-image-<year>.png` files only (no uv, no fontTools, no PyMuPDF),
+   running as uid 1000
 
 **Build argument**: `APP_BUILD_DATE` (set by `scripts/deploy-do.sh` from
 `date -u +%F`) becomes the env var used for the sitemap's `<lastmod>`.
