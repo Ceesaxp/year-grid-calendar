@@ -65,7 +65,7 @@ Once running, open your browser to:
    - Enter optional title
    - Choose a style and paper size (custom fonts under "Advanced")
    - Type events and/or upload an events file (optional)
-3. Click "Generate Calendar PDF"
+3. Check the live preview, then click "Download A1 PDF" (the label follows the paper)
 4. PDF downloads automatically
 
 ### Via curl
