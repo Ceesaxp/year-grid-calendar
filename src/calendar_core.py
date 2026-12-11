@@ -626,6 +626,16 @@ def _cell_origin(index: int) -> tuple[float, float]:
     return x, y
 
 
+def first_day_indices(cells: list[Any]) -> set[int]:
+    """Index of the first day cell in each grid row (month markers come first
+    in some rows, e.g. MAR always sits in column 0)."""
+    firsts: dict[int, int] = {}
+    for index, cell in enumerate(cells):
+        if cell[0] == "day":
+            firsts.setdefault(index // COLS, index)
+    return set(firsts.values())
+
+
 def month_rule_cells(cells: list[Any]) -> list[tuple[int, int]]:
     """(row, col) of each month marker and of the next-year cell."""
     return [divmod(i, COLS) for i, cell in enumerate(cells) if cell[0] in ("month", "year")]
@@ -694,7 +704,7 @@ def _draw_year(c, x, y, value, fonts: FontSet) -> None:
 
 
 def _draw_day(c, x, y, value, date_obj, is_gray, day_events: list[DayEvent],
-              options: RenderOptions) -> None:
+              options: RenderOptions, first_in_row: bool = False) -> None:
     fonts = options.fonts
     weekend = is_weekend(date_obj)
     if weekend:
@@ -760,14 +770,18 @@ def draw_cell(
     is_gray: bool,
     day_events: list[DayEvent] | None,
     options: RenderOptions = RenderOptions(),
+    first_in_row: bool = False,
 ):
-    """Draw a single cell's contents (borders come from draw_grid)."""
+    """Draw a single cell's contents (borders come from draw_grid).
+
+    first_in_row: the cell is the first day cell of its grid row.
+    """
     if cell_type == "month":
         _draw_month(c, x, y, value, is_gray, options.fonts)
     elif cell_type == "year":
         _draw_year(c, x, y, value, options.fonts)
     elif cell_type == "day":
-        _draw_day(c, x, y, value, date_obj, is_gray, day_events, options)
+        _draw_day(c, x, y, value, date_obj, is_gray, day_events, options, first_in_row)
     # "empty" (29 Feb in common years) has no content
 
 
@@ -805,10 +819,12 @@ def create_calendar_pdf(
     c.drawString(GRID_X + BORDER, GRID_Y + GRID_HEIGHT + TITLE_GAP, title)
 
     cells = generate_calendar_cells(year, events)
+    row_starts = first_day_indices(cells)
     for index, cell in enumerate(cells):
         cell_type, value, date_obj, is_gray, day_events = cell
         x, y = _cell_origin(index)
-        draw_cell(c, x, y, cell_type, value, date_obj, is_gray, day_events, options)
+        draw_cell(c, x, y, cell_type, value, date_obj, is_gray, day_events, options,
+                  first_in_row=index in row_starts)
 
     draw_grid(c, cells)
 
