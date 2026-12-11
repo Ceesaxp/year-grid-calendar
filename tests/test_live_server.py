@@ -1,6 +1,8 @@
 """Live-uvicorn tests: behaviour only visible on the wire.
 
-An oversized streamed body must end the connection.
+HEAD must send no body bytes (TestClient strips HEAD bodies itself, so only a
+real server shows this), and Cache-Control must follow the path uvicorn
+decodes. An oversized streamed body must end the connection.
 
 Without "Connection: close" on the 413, uvicorn keeps the keep-alive connection
 open and silently reads and discards the rest of the body for ever.
@@ -97,8 +99,28 @@ def raw_request(port: int, method: str, path: str) -> tuple[bytes, bytes]:
     return head, body
 
 
-def test_head_sends_headers_and_no_body_over_the_wire(live_server):
-    head, body = raw_request(live_server, "HEAD", "/")
+def header(head: bytes, name: bytes) -> bytes | None:
+    for line in head.split(b"\r\n")[1:]:
+        key, _, value = line.partition(b":")
+        if key.strip().lower() == name:
+            return value.strip()
+    return None
+
+
+@pytest.mark.parametrize("path", ["/", "/robots.txt", "/sitemap.xml", "/health"])
+def test_head_sends_get_length_and_no_body_over_the_wire(live_server, path):
+    get_head, get_body = raw_request(live_server, "GET", path)
+    assert get_head.startswith(b"HTTP/1.1 200"), get_head[:200]
+    assert get_body, "GET returned an empty body"
+
+    head, body = raw_request(live_server, "HEAD", path)
     assert head.startswith(b"HTTP/1.1 200"), head[:200]
-    assert b"content-length: " in head.lower()
-    assert body == b""
+    assert body == b"", body[:200]
+    assert header(head, b"content-length") == str(len(get_body)).encode(), head
+
+
+@pytest.mark.parametrize("path", ["/static/fonts/../app.js", "/static/fonts/..%2fapp.js"])
+def test_dot_dot_out_of_fonts_is_not_cached_as_immutable_over_the_wire(live_server, path):
+    head, _ = raw_request(live_server, "GET", path)
+    cache_control = header(head, b"cache-control")
+    assert cache_control in (None, b"public, max-age=86400"), head
