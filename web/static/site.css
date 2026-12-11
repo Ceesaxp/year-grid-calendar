@@ -105,6 +105,11 @@ a { color: inherit; text-underline-offset: 0.18em; }
   margin-bottom: 1.25cqw;
   white-space: nowrap;
 }
+/* the PDF's credit line: 7 pt, its baseline 5 mm under the grid, right-aligned */
+.sheet-credit {
+  position: absolute; right: 0; bottom: calc(100cqw * 10.2 / 841);
+  font-size: 0.294cqw; line-height: 1; color: var(--pencil); white-space: nowrap;
+}
 .grid {
   display: grid;
   grid-template-columns: repeat(31, 1fr);

@@ -5,6 +5,7 @@ import logging
 import tempfile
 import threading
 import time
+from datetime import date
 
 import anyio
 import httpx
@@ -320,3 +321,28 @@ def test_should_answer_500_without_logging_exception_message(client, monkeypatch
     assert_security_headers(response)
     assert "SECRET-BOOM" not in caplog.text
     assert "RuntimeError" in caplog.text
+
+
+# --- credit line --------------------------------------------------------------
+
+
+@pytest.fixture
+def example_site(monkeypatch):
+    monkeypatch.setattr(web_app, "BASE_URL", "https://example.org/x")
+    monkeypatch.setattr(web_app, "today_utc", lambda: date(2031, 3, 4))
+
+
+def test_site_credit_is_the_year_and_base_url_hostname(example_site):
+    assert web_app.site_credit() == "© 2031 example.org"
+
+
+@pytest.mark.parametrize("base_url", ["", "not a url", "/relative/path"])
+def test_site_credit_is_omitted_without_a_hostname(monkeypatch, base_url):
+    monkeypatch.setattr(web_app, "BASE_URL", base_url)
+    assert web_app.site_credit() is None
+
+
+def test_generate_draws_the_site_credit(client, captured, example_site):
+    response = client.post("/generate", data=FORM)
+    assert response.status_code == 200
+    assert captured[0]["options"].credit == "© 2031 example.org"

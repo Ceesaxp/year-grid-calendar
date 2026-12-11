@@ -582,6 +582,8 @@
       document.fonts.ready.then(() => { resetMeasure(); render(false); });
     }
 
+    // The PDF's credit line (data-credit, from the server), under the grid.
+    if (sheet.dataset.credit) sheet.append(make("div", "sheet-credit", sheet.dataset.credit));
     sheet.dataset.style = new FormData(form).get("style") || "clear";
     resetMeasure();
     sync();

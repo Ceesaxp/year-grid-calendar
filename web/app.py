@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Iterable
-from urllib.parse import parse_qs, unquote
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import anyio
 import anyio.to_thread
@@ -154,6 +154,12 @@ def default_year(today: date) -> int:
 
 def today_utc() -> date:
     return datetime.now(timezone.utc).date()
+
+
+def site_credit() -> str | None:
+    """The PDF's credit line, "© <year> <BASE_URL's hostname>"; None without a hostname."""
+    host = urlsplit(BASE_URL).hostname
+    return f"© {today_utc().year} {host}" if host else None
 
 
 # Render concurrency: PDF rendering is CPU-bound and runs in worker threads;
@@ -855,6 +861,7 @@ def render_home_page(year: int) -> str:
             "max_year": MAX_YEAR,
             "max_event_lines": MAX_EVENT_LINES,
             "max_events_per_day": MAX_EVENTS_PER_DAY,
+            "credit": site_credit() or "",
             "site_css_version": ASSET_VERSIONS["site.css"],
             "preview_js_version": ASSET_VERSIONS["preview.js"],
             "app_js_version": ASSET_VERSIONS["app.js"],
@@ -948,7 +955,7 @@ async def generate_calendar(
 
     pdf = await render_with_queue_limit(
         year, calendar_title, events, style, paper, overrides,
-        notes, show_week_numbers,
+        notes, show_week_numbers, site_credit(),
     )
 
     logger.info("Generated calendar PDF: year=%d bytes=%d", year, len(pdf))
@@ -994,6 +1001,7 @@ async def render_with_queue_limit(
     overrides: "FontOverrides",
     notes: str = "lines",
     week_numbers: bool = False,
+    credit: str | None = None,
 ) -> bytes:
     """Render in a worker thread, refusing with 503 when the render queue is full."""
     global renders_pending
@@ -1008,7 +1016,7 @@ async def render_with_queue_limit(
     try:
         return await anyio.to_thread.run_sync(
             render_calendar_pdf, year, title, events, style, paper, overrides,
-            notes, week_numbers, limiter=RENDER_LIMITER,
+            notes, week_numbers, credit, limiter=RENDER_LIMITER,
         )
     except Exception as e:
         logger.error("Error generating calendar: %s", type(e).__name__)
@@ -1026,6 +1034,7 @@ def render_calendar_pdf(
     overrides: "FontOverrides",
     notes: str = "lines",
     week_numbers: bool = False,
+    credit: str | None = None,
 ) -> bytes:
     """CPU-bound: register fonts and render the PDF into memory. Run in a thread."""
     fonts = with_font_overrides(
@@ -1033,7 +1042,8 @@ def render_calendar_pdf(
     )
     buffer = io.BytesIO()
     options = RenderOptions(
-        fonts=fonts, paper=paper, notes=notes, week_numbers=week_numbers
+        fonts=fonts, paper=paper, notes=notes, week_numbers=week_numbers,
+        credit=credit,
     )
     create_calendar_pdf(buffer, year, title, events, options=options)
     return buffer.getvalue()
