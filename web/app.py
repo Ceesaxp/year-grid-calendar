@@ -1,16 +1,25 @@
 """FastAPI web application for year grid calendar generator."""
 
+import hashlib
 import html
 import io
+import json
 import logging
 import math
+import mimetypes
 import os
+import posixpath
+import re
+import string
 import sys
 import time
 from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 from pathlib import Path
+from typing import Iterable
+from urllib.parse import parse_qs, unquote
 
 import anyio
 import anyio.to_thread
@@ -37,6 +46,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 from calendar_core import (
     MAX_EVENT_LINES,
     MAX_EVENTS_PER_DAY,
+    NOTES_MODES,
     PAPER_SIZES,
     Events,
     RenderOptions,
@@ -45,7 +55,7 @@ from calendar_core import (
     setup_style,
     with_font_overrides,
 )
-from styles import DEFAULT_STYLE, STYLES
+from styles import DEFAULT_STYLE, STYLES, PrintStyle
 
 
 def log_startup_banner() -> None:
@@ -74,6 +84,14 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None,
 )
+
+def register_media_types() -> None:
+    """Media types StaticFiles needs that Python's defaults lack; slim and
+    alpine images have no /etc/mime.types to supply them."""
+    mimetypes.add_type("font/woff2", ".woff2")
+
+
+register_media_types()
 
 # Mount static files
 STATIC_DIR = Path(__file__).parent / "static"
@@ -125,6 +143,18 @@ MAX_REQUEST_BYTES = env_int("MAX_REQUEST_BYTES", MAX_FILE_SIZE + 64 * 1024)
 ALLOWED_FONTS = set(ALL_FONTS)  # Will be updated after font discovery
 MIN_YEAR = 1900
 MAX_YEAR = 2200
+# From this month on, the form offers next year's calendar.
+NEXT_YEAR_FROM_MONTH = 10
+
+
+def default_year(today: date) -> int:
+    """The year the form offers: this year, or next year from 1 October."""
+    return today.year + 1 if today.month >= NEXT_YEAR_FROM_MONTH else today.year
+
+
+def today_utc() -> date:
+    return datetime.now(timezone.utc).date()
+
 
 # Render concurrency: PDF rendering is CPU-bound and runs in worker threads;
 # this caps how many run at once so a burst cannot exhaust the CPU/threadpool.
@@ -362,8 +392,75 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_with_headers)
 
 
+STATIC_CACHE_CONTROL = "public, max-age=86400"
+# Web font files are rebuilt with the image and never edited in place.
+FONT_CACHE_CONTROL = "public, max-age=31536000, immutable"
+CACHEABLE_STATUSES = frozenset({200, 206, 304})
+# The page links these with ?v=<content hash>, so a new version is a new URL.
+HASHED_ASSETS = ("app.js", "preview.js", "site.css")
+ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable"
+
+
+def content_hash(path: Path) -> str:
+    """The first 10 hex characters of the file's SHA-256."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:10]
+
+
+# Computed once, at import: the files ship with the image and are not edited.
+ASSET_VERSIONS = {name: content_hash(STATIC_DIR / name) for name in HASHED_ASSETS}
+
+
+def static_cache_policy(path: str, query: str = "") -> str | None:
+    """The Cache-Control policy for a request path and query, or None outside
+    /static/.
+
+    Decided on the decoded, normalised path, so "/static/fonts/../app.js" or
+    "/static/fonts/..%2fapp.js" is not mistaken for a font. A path with any
+    ".." segment never gets the immutable font policy. A hashed asset is
+    immutable only at its plain path with v= its current hash.
+    """
+    decoded = unquote(path)
+    normalised = posixpath.normpath(decoded)
+    if not normalised.startswith("/static/"):
+        return None
+    if ".." not in decoded.split("/") and normalised.startswith("/static/fonts/"):
+        return FONT_CACHE_CONTROL
+    name = decoded.removeprefix("/static/")
+    if (decoded == normalised and name in ASSET_VERSIONS
+            and parse_qs(query).get("v") == [ASSET_VERSIONS[name]]):
+        return ASSET_CACHE_CONTROL
+    return STATIC_CACHE_CONTROL
+
+
+class StaticCacheMiddleware:
+    """Pure ASGI middleware adding Cache-Control to successful /static/ responses.
+
+    Errors (e.g. a 404 under /static/fonts/) are left uncached.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path = scope.get("path", "") if scope["type"] == "http" else ""
+        query = scope.get("query_string", b"").decode("latin-1") if path else ""
+        policy = static_cache_policy(path, query)
+        if policy is None:
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_cache_control(message: Message) -> None:
+            if (message["type"] == "http.response.start"
+                    and message["status"] in CACHEABLE_STATUSES):
+                MutableHeaders(scope=message)["Cache-Control"] = policy
+            await send(message)
+
+        await self.app(scope, receive, send_with_cache_control)
+
+
 # Add middleware: the last added is the outermost, so security headers wrap
 # every response produced by the inner middleware (429, 413) and the app.
+app.add_middleware(StaticCacheMiddleware)
 app.add_middleware(MaxBodySizeMiddleware, max_bytes=MAX_REQUEST_BYTES)
 app.add_middleware(RateLimitMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
@@ -501,6 +598,23 @@ def validate_paper(paper: str) -> str:
     return paper
 
 
+def validate_notes(notes: str) -> str:
+    """Return notes if it is a notes mode; 400 with a fixed message otherwise."""
+    if notes not in NOTES_MODES:
+        raise HTTPException(
+            status_code=400, detail="Unknown notes style; choose lines, dots or none."
+        )
+    return notes
+
+
+WEEK_NUMBERS_ON = frozenset({"on", "true", "1"})
+
+
+def parse_week_numbers(value: str) -> bool:
+    """A checkbox: "on", "true" or "1" turn week numbers on; anything else, off."""
+    return value in WEEK_NUMBERS_ON
+
+
 def validate_events_file(file: UploadFile) -> None:
     """Validate uploaded events file.
 
@@ -514,7 +628,7 @@ def validate_events_file(file: UploadFile) -> None:
         return
 
     # Check file extension
-    if not file.filename.endswith(".txt"):
+    if not file.filename.lower().endswith(".txt"):
         raise HTTPException(status_code=400, detail="Events file must be a .txt file")
 
     # Check filename for path traversal
@@ -540,21 +654,54 @@ def validate_events_text(text: str) -> None:
 
 STYLE_DEFAULT_OPTION = '<option value="" selected>Style default</option>'
 
+# Page copy for the style tiles, approved with the site mock-up. The longer
+# PrintStyle.description stays for the CLI and other callers.
+STYLE_NOTES: dict[str, str] = {
+    "clear": "Easiest to read from across the room.",
+    "compact": "Narrow letters, so longer events fit.",
+    "classic": "Serif type, like a printed almanac.",
+    "modern": "A heavy poster title over technical text.",
+    "neutral": "Plain and even, no strong character.",
+}
 
-def generate_style_options(selected: str = DEFAULT_STYLE) -> str:
-    """HTML options for the print style select: label and a one-line description."""
+
+def generate_style_tiles(
+    sample: str,
+    styles: Iterable[PrintStyle] = STYLES.values(),
+    selected: str = DEFAULT_STYLE,
+) -> str:
+    """HTML radio tiles for the print styles: a title sample (the preview
+    script keeps it in step with the Title field), the label and a one-line
+    note (STYLE_NOTES, else the style's description)."""
+    sample_html = html.escape(sample)
     return "\n".join(
-        f'<option value="{s.key}"{" selected" if s.key == selected else ""}>'
-        f"{html.escape(s.label)}: {html.escape(s.description)}</option>"
-        for s in STYLES.values()
+        f'<label class="style-option" data-key="{html.escape(s.key)}">\n'
+        f'  <input type="radio" name="style" value="{html.escape(s.key)}"'
+        f'{" checked" if s.key == selected else ""}>\n'
+        f'  <span class="style-sample" data-title-sample>{sample_html}</span>\n'
+        f'  <span class="style-name">{html.escape(s.label)}</span>\n'
+        f'  <span class="style-note">{html.escape(STYLE_NOTES.get(s.key, s.description))}</span>\n'
+        f"</label>"
+        for s in styles
     )
 
 
-def generate_paper_options(selected: str = "A1") -> str:
-    """HTML options for the paper size select."""
+def generate_paper_choices(selected: str = "A1") -> str:
+    """HTML radio buttons for the paper sizes."""
     return "\n".join(
-        f'<option value="{p}"{" selected" if p == selected else ""}>{p}</option>'
+        f'<label><input type="radio" name="paper" value="{html.escape(p)}"'
+        f'{" checked" if p == selected else ""}><span>{html.escape(p)}</span></label>'
         for p in PAPER_SIZES
+    )
+
+
+def generate_faq_details(faq: tuple[tuple[str, str], ...]) -> str:
+    """HTML <details> for each question and answer; faq_page_ld builds the
+    FAQPage JSON-LD from the same pairs, so the two cannot drift."""
+    return "\n".join(
+        f"<details>\n  <summary>{html.escape(q)}</summary>\n"
+        f"  <p>{html.escape(a)}</p>\n</details>"
+        for q, a in faq
     )
 
 
@@ -567,7 +714,7 @@ def generate_font_options(selected=None):
 
     for font in regular_fonts:
         sel = " selected" if font == selected else ""
-        options.append(f'<option value="{font}"{sel}>{font}</option>')
+        options.append(f'<option value="{html.escape(font)}"{sel}>{html.escape(font)}</option>')
 
     return "\n".join(options)
 
@@ -583,340 +730,173 @@ def generate_bold_font_options(selected=None):
 
     for font in bold_fonts:
         sel = " selected" if font == selected else ""
-        options.append(f'<option value="{font}"{sel}>{font}</option>')
+        options.append(f'<option value="{html.escape(font)}"{sel}>{html.escape(font)}</option>')
 
     return "\n".join(options)
 
 
-@app.get("/", response_class=HTMLResponse)
+TEMPLATES_DIR = Path(__file__).parent / "templates"
+INDEX_TEMPLATE_PATH = TEMPLATES_DIR / "index.html"
+# Loaded once, when the module is imported at startup.
+INDEX_TEMPLATE = string.Template(INDEX_TEMPLATE_PATH.read_text(encoding="utf-8"))
+INDEX_TEMPLATE_MTIME = INDEX_TEMPLATE_PATH.stat().st_mtime
+
+FONT_NOTICE = (
+    '<p class="font-notice">The bundled fonts are not installed, so the PDF falls '
+    "back to Helvetica. Run <code>./fonts/download_fonts.sh</code> for the styles "
+    "and Cyrillic.</p>"
+)
+
+
+def json_for_script(value: object) -> str:
+    """JSON for an inline <script type="application/ld+json"> block.
+
+    <, > and & are escaped as \\u sequences, so no value can close the
+    script element or open a comment, whatever text it holds.
+    """
+    return (
+        json.dumps(value, ensure_ascii=False)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+
+
+def render_template(
+    template: string.Template,
+    text: dict[str, object],
+    markup: dict[str, str],
+    json_values: dict[str, object],
+) -> str:
+    """Fill a template: text values are HTML-escaped, json_values are
+    JSON-escaped for a script block, markup is HTML built from escaped parts."""
+    mapping: dict[str, str] = {k: html.escape(str(v)) for k, v in text.items()}
+    mapping.update(markup)
+    mapping.update({k: json_for_script(v) for k, v in json_values.items()})
+    return template.substitute(mapping)
+
+
+PAGE_TITLE = (
+    "{year} Year Calendar on One Sheet – Printable A1, A2, A3 PDF | Year Grid Calendar"
+)
+PAGE_DESCRIPTION = (
+    "Make a printable {year} wall calendar: every day of the year on one sheet, "
+    "31 columns, weekends in red, your own events. Free PDF for A1, A2 or A3."
+)
+OG_IMAGE_ALT = (
+    "A {year} year calendar on one white sheet: every day in 31 columns, "
+    "weekends in red, with a few events marked."
+)
+
+# The page's questions and answers, verbatim; the FAQPage JSON-LD repeats them.
+FAQ: tuple[tuple[str, str], ...] = (
+    ("Is it free?",
+     "Yes. There is no account and nothing to install. The PDF is made when you "
+     "press download and isn’t kept on the server."),
+    ("Can I print it on A4 or Letter?",
+     "Not well. With 403 cells on one page, A4 makes each day about 9 mm wide, too "
+     "small to read or write in. A3 is the smallest size the layout is designed for."),
+    ("Why do the months not start in the first column?",
+     "So the year has no gaps. A calendar where every month starts at the left "
+     "wastes up to six cells per row and breaks the flow of weeks between months."),
+)
+
+
+def web_application_ld(base_url: str, description: str) -> dict:
+    """schema.org WebApplication data for the home page."""
+    return {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Year Grid Calendar",
+        "url": f"{base_url}/",
+        "description": description,
+        "applicationCategory": "UtilityApplication",
+        "operatingSystem": "Any",
+        "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+        "featureList": [
+            "Every day of the year on one sheet",
+            "Printable PDF for A1, A2 or A3",
+            "Five print styles",
+            "Your own events and date ranges",
+            "Latin and Cyrillic text",
+            "Free, with no account",
+        ],
+    }
+
+
+def faq_page_ld(faq: tuple[tuple[str, str], ...]) -> dict:
+    """schema.org FAQPage data for the page's questions."""
+    return {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+            {
+                "@type": "Question",
+                "name": question,
+                "acceptedAnswer": {"@type": "Answer", "text": answer},
+            }
+            for question, answer in faq
+        ],
+    }
+
+
+def render_home_page(year: int) -> str:
+    """The home page HTML, offering a calendar for year."""
+    description = PAGE_DESCRIPTION.format(year=year)
+    return render_template(
+        INDEX_TEMPLATE,
+        text={
+            "base_url": BASE_URL,
+            "page_title": PAGE_TITLE.format(year=year),
+            "page_description": description,
+            "og_image_alt": OG_IMAGE_ALT.format(year=year),
+            "year": year,
+            "min_year": MIN_YEAR,
+            "max_year": MAX_YEAR,
+            "max_event_lines": MAX_EVENT_LINES,
+            "max_events_per_day": MAX_EVENTS_PER_DAY,
+            "site_css_version": ASSET_VERSIONS["site.css"],
+            "preview_js_version": ASSET_VERSIONS["preview.js"],
+            "app_js_version": ASSET_VERSIONS["app.js"],
+        },
+        markup={
+            "font_notice": FONT_NOTICE if len(BUNDLED_FONTS) == 0 else "",
+            "style_tiles": generate_style_tiles(str(year)),
+            "paper_choices": generate_paper_choices(),
+            "faq_details": generate_faq_details(FAQ),
+            "regular_options": generate_font_options(),
+            "bold_options": generate_bold_font_options(),
+            "title_options": generate_bold_font_options(),
+        },
+        json_values={
+            "jsonld_web_application": web_application_ld(BASE_URL, description),
+            "jsonld_faq_page": faq_page_ld(FAQ),
+        },
+    )
+
+
+@app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def home():
     """Serve the main page with calendar generation form.
 
-    This page is SEO-optimized with:
-    - Meta tags for search engines (description, keywords, canonical)
-    - Open Graph tags for Facebook/LinkedIn sharing
-    - Twitter Card tags for Twitter sharing
-    - JSON-LD structured data for rich search results
-    - Semantic HTML (header, main, footer) for accessibility
-
-    See SEO_IMPROVEMENTS.md for complete documentation.
+    The page (web/templates/index.html) carries a title and description
+    naming the default year, a canonical link, Open Graph and Twitter tags,
+    and WebApplication and FAQPage JSON-LD.
     """
-
-    style_options = generate_style_options()
-    paper_options = generate_paper_options()
-    regular_options = generate_font_options()
-    bold_options = generate_bold_font_options()
-    title_options = generate_bold_font_options()
-
-    return f"""
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Year Grid Calendar Generator - Create Custom Printable Yearly Calendars</title>
-
-        <!-- SEO Meta Tags -->
-        <meta name="description" content="Free online year grid calendar generator. Create beautiful A1-sized printable yearly calendars in PDF format with custom fonts, titles, and events. Perfect for wall calendars and planning.">
-        <meta name="keywords" content="calendar generator, yearly calendar, printable calendar, PDF calendar, wall calendar, A1 calendar, custom calendar, year planner, 2024 calendar, 2025 calendar, 2026 calendar">
-        <meta name="author" content="Year Grid Calendar Generator">
-        <meta name="robots" content="index, follow">
-        <link rel="canonical" href="{BASE_URL}/">
-
-        <!-- Open Graph / Facebook -->
-        <meta property="og:type" content="website">
-        <meta property="og:url" content="{BASE_URL}/">
-        <meta property="og:title" content="Year Grid Calendar Generator - Create Custom Printable Yearly Calendars">
-        <meta property="og:description" content="Free online year grid calendar generator. Create beautiful A1-sized printable yearly calendars in PDF format with custom fonts, titles, and events.">
-        <meta property="og:image" content="{BASE_URL}/static/android-chrome-512x512.png">
-        <meta property="og:site_name" content="Year Grid Calendar Generator">
-
-        <!-- Twitter Card -->
-        <meta name="twitter:card" content="summary_large_image">
-        <meta name="twitter:url" content="{BASE_URL}/">
-        <meta name="twitter:title" content="Year Grid Calendar Generator - Create Custom Printable Yearly Calendars">
-        <meta name="twitter:description" content="Free online year grid calendar generator. Create beautiful A1-sized printable yearly calendars in PDF format with custom fonts, titles, and events.">
-        <meta name="twitter:image" content="{BASE_URL}/static/android-chrome-512x512.png">
-
-        <!-- JSON-LD Structured Data -->
-        <script type="application/ld+json">
-        {{
-          "@context": "https://schema.org",
-          "@type": "WebApplication",
-          "name": "Year Grid Calendar Generator",
-          "url": "{BASE_URL}/",
-          "description": "Free online year grid calendar generator for creating beautiful A1-sized printable yearly calendars in PDF format",
-          "applicationCategory": "UtilityApplication",
-          "operatingSystem": "Any",
-          "offers": {{
-            "@type": "Offer",
-            "price": "0",
-            "priceCurrency": "USD"
-          }},
-          "featureList": [
-            "Generate yearly calendars in PDF format",
-            "A1 size printable calendars",
-            "Custom fonts support",
-            "Add custom events and holidays",
-            "Unicode and Cyrillic support",
-            "Free to use"
-          ]
-        }}
-        </script>
-
-        <!-- Favicons -->
-        <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png">
-        <link rel="icon" type="image/png" sizes="96x96" href="/static/favicon-96x96.png">
-        <link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png">
-        <link rel="shortcut icon" href="/static/favicon.ico">
-
-        <!-- Apple Touch Icons -->
-        <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
-        <link rel="apple-touch-icon-precomposed" href="/static/apple-touch-icon-precomposed.png">
-
-        <!-- Android Chrome Icons -->
-        <link rel="icon" type="image/png" sizes="192x192" href="/static/android-chrome-192x192.png">
-        <link rel="icon" type="image/png" sizes="512x512" href="/static/android-chrome-512x512.png">
-
-        <!-- PWA Meta Tags -->
-        <meta name="theme-color" content="#667eea">
-        <meta name="apple-mobile-web-app-capable" content="yes">
-        <meta name="apple-mobile-web-app-status-bar-style" content="default">
-        <meta name="apple-mobile-web-app-title" content="Year Grid Calendar">
-        <link rel="manifest" href="/static/manifest.json">
-        <style>
-            * {{ margin: 0; padding: 0; box-sizing: border-box; }}
-            body {{
-                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-                background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-                min-height: 100vh;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                padding: 20px;
-            }}
-            .container {{
-                background: white;
-                border-radius: 16px;
-                box-shadow: 0 20px 60px rgba(0,0,0,0.3);
-                padding: 40px;
-                max-width: 600px;
-                width: 100%;
-            }}
-            h1 {{
-                color: #333;
-                margin-bottom: 10px;
-                font-size: 2em;
-            }}
-            .subtitle {{
-                color: #666;
-                margin-bottom: 30px;
-                font-size: 0.95em;
-            }}
-            .form-group {{
-                margin-bottom: 20px;
-            }}
-            label {{
-                display: block;
-                margin-bottom: 8px;
-                color: #444;
-                font-weight: 500;
-                font-size: 0.9em;
-            }}
-            input[type="number"],
-            input[type="text"],
-            input[type="file"],
-            textarea,
-            select {{
-                width: 100%;
-                padding: 12px;
-                border: 2px solid #e0e0e0;
-                border-radius: 8px;
-                font-size: 1em;
-                transition: border-color 0.3s;
-            }}
-            textarea {{
-                font-family: monospace;
-                resize: vertical;
-            }}
-            input:focus, select:focus, textarea:focus {{
-                outline: none;
-                border-color: #667eea;
-            }}
-            .file-input-wrapper {{
-                position: relative;
-                overflow: hidden;
-            }}
-            input[type="file"] {{
-                cursor: pointer;
-            }}
-            button {{
-                background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-                color: white;
-                border: none;
-                padding: 14px 32px;
-                font-size: 1.1em;
-                border-radius: 8px;
-                cursor: pointer;
-                width: 100%;
-                font-weight: 600;
-                transition: transform 0.2s, box-shadow 0.2s;
-            }}
-            button:hover {{
-                transform: translateY(-2px);
-                box-shadow: 0 10px 20px rgba(102, 126, 234, 0.4);
-            }}
-            button:active {{
-                transform: translateY(0);
-            }}
-            button:disabled {{
-                opacity: 0.7;
-                cursor: not-allowed;
-                transform: none;
-            }}
-            .info {{
-                background: #f0f4ff;
-                border-left: 4px solid #667eea;
-                padding: 15px;
-                margin-top: 20px;
-                border-radius: 4px;
-                font-size: 0.85em;
-                color: #555;
-            }}
-            .info strong {{ color: #333; }}
-            .spinner {{
-                display: none;
-                border: 3px solid #f3f3f3;
-                border-top: 3px solid #667eea;
-                border-radius: 50%;
-                width: 24px;
-                height: 24px;
-                animation: spin 1s linear infinite;
-                margin: 10px auto 0;
-            }}
-            @keyframes spin {{
-                0% {{ transform: rotate(0deg); }}
-                100% {{ transform: rotate(360deg); }}
-            }}
-            .loading button {{ opacity: 0.7; pointer-events: none; }}
-            .loading .spinner {{ display: block; }}
-            .font-notice {{
-                background: #fff3cd;
-                border-left: 4px solid #ffc107;
-                padding: 12px;
-                margin-bottom: 20px;
-                border-radius: 4px;
-                font-size: 0.85em;
-                color: #856404;
-            }}
-            .font-notice a {{
-                color: #856404;
-                font-weight: 600;
-                text-decoration: underline;
-            }}
-        </style>
-    </head>
-    <body>
-        <div class="container">
-            <header>
-                <h1>📅 Year Grid Calendar</h1>
-                <p class="subtitle">Generate a beautiful A1-sized yearly calendar PDF</p>
-            </header>
-
-            {f'<div class="font-notice">💡 For best results and Unicode support, download fonts: <code>./fonts/download_fonts.sh</code></div>' if len(BUNDLED_FONTS) == 0 else ''}
-
-            <main>
-            <form id="calendarForm" method="post" enctype="multipart/form-data" aria-label="Calendar generation form">
-                <div class="form-group">
-                    <label for="year">Year</label>
-                    <input type="number" id="year" name="year" value="2026" min="2000" max="2100" required>
-                </div>
-
-                <div class="form-group">
-                    <label for="title">Title (optional)</label>
-                    <input type="text" id="title" name="title" placeholder="Leave empty to use year as title">
-                </div>
-
-                <div class="form-group">
-                    <label for="style">Style</label>
-                    <select id="style" name="style">
-                        {style_options}
-                    </select>
-                </div>
-
-                <div class="form-group">
-                    <label for="paper">Paper</label>
-                    <select id="paper" name="paper">
-                        {paper_options}
-                    </select>
-                </div>
-
-                <details class="form-group">
-                    <summary>Advanced: Custom fonts</summary>
-
-                    <div class="form-group">
-                        <label for="font">Regular Font</label>
-                        <select id="font" name="font">
-                            {regular_options}
-                        </select>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="bold_font">Bold Font</label>
-                        <select id="bold_font" name="bold_font">
-                            {bold_options}
-                        </select>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="title_font">Title Font</label>
-                        <select id="title_font" name="title_font">
-                            {title_options}
-                        </select>
-                    </div>
-                </details>
-
-                <div class="form-group">
-                    <label for="events_text">Events (optional)</label>
-                    <textarea id="events_text" name="events_text" rows="5" placeholder="01jan  New Year&#10;10-24jul  Vacation"></textarea>
-                </div>
-
-                <div class="form-group">
-                    <label for="events_file">Events File (optional)</label>
-                    <input type="file" id="events_file" name="events_file" accept=".txt">
-                </div>
-
-                <button type="submit" id="submitBtn">Generate Calendar PDF</button>
-                <div class="spinner"></div>
-
-                <div class="info">
-                    <strong>Events format</strong> (typed above, in a file, or both):<br>
-                    <code>01jan  New Year<br>01jan  Brunch<br>10jul-24jul  Vacation<br>28-30sep  Conference</code><br>
-                    <small>One event per line: DDMMM, or a range DDMMM-DDMMM or DD-DDMMM, then spaces and the description. Several events per day are fine. Up to {MAX_EVENT_LINES} lines and {MAX_EVENTS_PER_DAY} events per day. Supports Unicode (Cyrillic, etc.)</small>
-                </div>
-            </form>
-            </main>
-
-            <footer style="margin-top: 30px; padding-top: 20px; border-top: 1px solid #e0e0e0; text-align: center; font-size: 0.85em; color: #666;">
-                <p>Free year grid calendar generator for creating custom printable calendars</p>
-            </footer>
-        </div>
-
-        <script src="/static/app.js" defer></script>
-    </body>
-    </html>
-    """
+    return render_home_page(default_year(today_utc()))
 
 
 @app.post("/generate")
 async def generate_calendar(
-    year: int = Form(2026),
+    year: int | None = Form(None),
     title: str = Form(""),
     style: str = Form(DEFAULT_STYLE),
     paper: str = Form("A1"),
     font: str = Form(""),
     bold_font: str = Form(""),
     title_font: str = Form(""),
+    notes: str = Form("lines"),
+    week_numbers: str = Form(""),
     events_text: str = Form(""),
     events_file: UploadFile = File(None),
 ):
@@ -929,7 +909,7 @@ async def generate_calendar(
 
     try:
         # Validate inputs
-        year = validate_year(year)
+        year = validate_year(default_year(today_utc()) if year is None else year)
         title = sanitize_title(title)
         style = validate_style(style)
         paper = validate_paper(paper)
@@ -938,6 +918,8 @@ async def generate_calendar(
             bold=validate_optional_font(bold_font, "bold font"),
             title=validate_optional_font(title_font, "title font"),
         )
+        notes = validate_notes(notes)
+        show_week_numbers = parse_week_numbers(week_numbers)
 
         validate_events_text(events_text)
         if events_file and events_file.filename:
@@ -959,12 +941,14 @@ async def generate_calendar(
     # Operational data only: never the title text or event contents.
     logger.info(
         "Calendar generation request: year=%d style=%s paper=%s overrides=%s "
-        "events=%d title_len=%d",
-        year, style, paper, overrides, len(events), len(calendar_title),
+        "notes=%s week_numbers=%s events=%d title_len=%d",
+        year, style, paper, overrides, notes, show_week_numbers, len(events),
+        len(calendar_title),
     )
 
     pdf = await render_with_queue_limit(
-        year, calendar_title, events, style, paper, overrides
+        year, calendar_title, events, style, paper, overrides,
+        notes, show_week_numbers,
     )
 
     logger.info("Generated calendar PDF: year=%d bytes=%d", year, len(pdf))
@@ -1008,6 +992,8 @@ async def render_with_queue_limit(
     style: str,
     paper: str,
     overrides: "FontOverrides",
+    notes: str = "lines",
+    week_numbers: bool = False,
 ) -> bytes:
     """Render in a worker thread, refusing with 503 when the render queue is full."""
     global renders_pending
@@ -1022,7 +1008,7 @@ async def render_with_queue_limit(
     try:
         return await anyio.to_thread.run_sync(
             render_calendar_pdf, year, title, events, style, paper, overrides,
-            limiter=RENDER_LIMITER,
+            notes, week_numbers, limiter=RENDER_LIMITER,
         )
     except Exception as e:
         logger.error("Error generating calendar: %s", type(e).__name__)
@@ -1038,19 +1024,22 @@ def render_calendar_pdf(
     style: str,
     paper: str,
     overrides: "FontOverrides",
+    notes: str = "lines",
+    week_numbers: bool = False,
 ) -> bytes:
     """CPU-bound: register fonts and render the PDF into memory. Run in a thread."""
     fonts = with_font_overrides(
         setup_style(style), overrides.regular, overrides.bold, overrides.title
     )
     buffer = io.BytesIO()
-    create_calendar_pdf(
-        buffer, year, title, events, options=RenderOptions(fonts=fonts, paper=paper)
+    options = RenderOptions(
+        fonts=fonts, paper=paper, notes=notes, week_numbers=week_numbers
     )
+    create_calendar_pdf(buffer, year, title, events, options=options)
     return buffer.getvalue()
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 async def health_check():
     """Health check endpoint."""
     return {
@@ -1063,7 +1052,7 @@ async def health_check():
 #
 # Helpers for SEO
 #
-@app.get("/robots.txt", response_class=PlainTextResponse)
+@app.api_route("/robots.txt", methods=["GET", "HEAD"], response_class=PlainTextResponse)
 async def robots():
     """Serve robots.txt for SEO."""
     return f"""User-agent: *
@@ -1074,14 +1063,29 @@ Sitemap: {BASE_URL}/sitemap.xml
 """
 
 
-@app.get("/sitemap.xml", response_class=Response)
+BUILD_DATE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def sitemap_lastmod(build_date: str | None, template_mtime: float) -> str:
+    """The page's last change: build_date if it is a valid YYYY-MM-DD date,
+    else the UTC date of the template file's modification time."""
+    if build_date and BUILD_DATE_PATTERN.fullmatch(build_date):
+        try:
+            return date.fromisoformat(build_date).isoformat()
+        except ValueError:
+            pass
+    return datetime.fromtimestamp(template_mtime, timezone.utc).date().isoformat()
+
+
+@app.api_route("/sitemap.xml", methods=["GET", "HEAD"], response_class=Response)
 async def sitemap():
     """Serve sitemap.xml for SEO."""
+    lastmod = sitemap_lastmod(os.getenv("APP_BUILD_DATE"), INDEX_TEMPLATE_MTIME)
     content = f"""<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>{BASE_URL}/</loc>
-    <lastmod>2026-01-08</lastmod>
+    <loc>{html.escape(BASE_URL)}/</loc>
+    <lastmod>{lastmod}</lastmod>
     <changefreq>monthly</changefreq>
     <priority>1.0</priority>
   </url>

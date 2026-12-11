@@ -55,6 +55,19 @@ def test_should_leave_no_temp_files_behind(client, monkeypatch, tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_should_accept_txt_extension_in_any_case(client):
+    response = client.post("/generate", data=FORM,
+                           files=upload(b"01jan  New Year\n", name="EVENTS.TXT"))
+    assert response.status_code == 200, response.text
+
+
+def test_should_reject_non_txt_events_file(client):
+    response = client.post("/generate", data=FORM,
+                           files=upload(b"01jan  New Year\n", name="events.csv"))
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Events file must be a .txt file"
+
+
 def test_should_pass_parsed_events_and_render_options_to_renderer(client, captured):
     response = client.post("/generate", data={**FORM, "title": "Family"},
                            files=upload("01jan  New Year\n09may  Победа\n".encode()))

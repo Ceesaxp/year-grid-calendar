@@ -34,3 +34,6 @@ test*.*
 
 # Mock-up font copies (OFL; fetched by fonts/download_fonts.sh)
 doc/mockups/**/fonts/*.ttf
+
+# WOFF2 subsets built by web/build_webfonts.py (see doc/LOCAL_DEV.md)
+web/static/fonts/

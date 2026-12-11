@@ -39,7 +39,23 @@ The image build:
   (`uv sync --frozen --no-dev --no-install-project`, with a pinned uv binary
   and the image's Python 3.12). The `dev` group (pytest, httpx) is not
   installed. After changing dependencies, run `uv lock` and commit `uv.lock`.
+- builds the web fonts in a separate `webfonts` stage: it installs only the
+  `webfonts` dependency group (fontTools) and runs `web/build_webfonts.py`
+  on the verified TTFs. Only the resulting `web/static/fonts/*.woff2` reach
+  the runtime image; fontTools does not. Local `web/static/fonts/` is
+  excluded from the build context.
+- sets `APP_BUILD_DATE` from the build argument of the same name.
+  `scripts/deploy-do.sh` passes `--build-arg APP_BUILD_DATE="$(date -u +%F)"`.
+  The sitemap's `<lastmod>` uses it; if it is unset or not a valid
+  YYYY-MM-DD date, the date of `web/templates/index.html` is used instead.
 - runs as the non-root user `appuser` (uid 1000) and listens on port 8080.
+
+For a local build, pass the date yourself:
+
+```bash
+docker buildx build --load -f Dockerfile.do \
+  --build-arg APP_BUILD_DATE="$(date -u +%F)" -t year-grid-calendar .
+```
 
 `web/Dockerfile` is a Debian-slim variant built the same way
 (`docker build -f web/Dockerfile .`).
@@ -115,13 +131,17 @@ year-grid-calendar/
 │   └── calendar_core.py      # Core calendar generation logic
 ├── web/
 │   ├── app.py                # FastAPI web application
+│   ├── templates/index.html  # Home page template
+│   ├── build_webfonts.py     # Build step: WOFF2 subsets of the TTFs
 │   ├── Dockerfile            # Debian-slim image (same build as Dockerfile.do)
-│   └── static/               # Static assets (icons, manifest)
+│   └── static/               # Icons, manifest, app.js, og-image.png;
+│                             # fonts/*.woff2 are built into the image
 ├── fonts/
 │   ├── download_fonts.sh     # Font download + SHA-256 verification
 │   └── SHA256SUMS            # Expected hashes of the installed TTFs
 ├── scripts/
 │   ├── deploy-do.sh          # Build and push to Docker Hub
+│   ├── make_og_image.py      # Regenerate web/static/og-image.png
 │   └── deploy.sh             # Local docker-compose deployment
 ├── Dockerfile.do             # Production Dockerfile (Alpine)
 ├── docker-compose.yml        # Docker orchestration
@@ -331,9 +351,18 @@ For high traffic, increase container replicas behind a load balancer.
 - [ ] Homepage loads correctly
 - [ ] PDF generation works
 - [ ] robots.txt accessible
-- [ ] sitemap.xml accessible
+- [ ] sitemap.xml accessible, with today's `<lastmod>`
+- [ ] A web font is served: `curl -sI https://yourdomain.com/static/fonts/PT_Sans-Web-Regular.woff2`
+  shows `content-type: font/woff2` and `cache-control: public, max-age=31536000, immutable`
 
 ### SEO Verification (if applicable)
+
+The page title, description and social tags name the year the form offers
+(next year from 1 October). `web/static/og-image.png` shows a fixed year, so
+it must be regenerated after 1 October each year, when the default year moves
+on. Run
+`uv run --with pymupdf python scripts/make_og_image.py`
+(fonts from `fonts/` or `$YGC_FONTS_DIR`) and commit the new image.
 
 - [ ] Submit sitemap to Google Search Console
 - [ ] Test social media previews (Facebook Debugger)

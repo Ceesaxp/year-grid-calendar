@@ -2,6 +2,7 @@
 
 import logging
 import re
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -36,7 +37,7 @@ def test_should_serve_home_page(client):
 def test_should_have_no_inline_executable_script_on_home_page(client):
     html = client.get("/").text
     tags = re.findall(r"<script\b[^>]*>", html, flags=re.IGNORECASE)
-    assert '<script src="/static/app.js" defer>' in tags
+    assert f'<script src="/static/app.js?v={web_app.ASSET_VERSIONS["app.js"]}" defer>' in tags
     for tag in tags:
         assert "src=" in tag or 'type="application/ld+json"' in tag, tag
     assert not re.search(r"\son[a-z]+\s*=", html, flags=re.IGNORECASE)
@@ -254,14 +255,11 @@ def test_should_still_validate_custom_fonts_against_allowlist(client, captured):
 
 def test_home_page_offers_style_and_paper_with_fonts_tucked_in_details(client):
     html = client.get("/").text
-    style_select = re.search(r'<select id="style" name="style">(.*?)</select>', html, re.S)
-    assert style_select
-    values = re.findall(r'<option value="([^"]*)"', style_select[1])
+    values = re.findall(r'<input type="radio" name="style" value="([^"]*)"', html)
     assert values == ["clear", "compact", "classic", "modern", "neutral"]
-    assert "Clear" in style_select[1] and "PT Sans" in style_select[1]
-    paper_select = re.search(r'<select id="paper" name="paper">(.*?)</select>', html, re.S)
-    assert re.findall(r'<option value="([^"]*)"', paper_select[1]) == ["A1", "A2", "A3"]
-    details = re.search(r"<details\b.*?</details>", html, re.S)[0]
+    papers = re.findall(r'<input type="radio" name="paper" value="([^"]*)"', html)
+    assert papers == ["A1", "A2", "A3"]
+    details = re.search(r'<details class="advanced">.*?</details>', html, re.S)[0]
     assert "Custom fonts" in details
     for name in ("font", "bold_font", "title_font"):
         select = re.search(rf'<select id="{name}" name="{name}">(.*?)</select>', details, re.S)
@@ -272,11 +270,12 @@ def test_home_page_offers_style_and_paper_with_fonts_tucked_in_details(client):
 
 def test_home_page_form_has_an_events_textarea_next_to_the_file_input(client):
     html = client.get("/").text
-    form = re.search(r'<form id="calendarForm".*?</form>', html, re.S)[0]
+    form = re.search(r'<form\b[^>]*id="calendarForm".*?</form>', html, re.S)[0]
     textarea = re.search(r'<textarea id="events_text" name="events_text"[^>]*>', form)
     assert textarea
     assert form.index('name="events_text"') < form.index('name="events_file"')
-    assert "10-24jul" in form  # the help shows the range form
+    events_format = re.search(r'<section id="events-format".*?</section>', html, re.S)[0]
+    assert "28-30sep" in events_format  # the help shows the short range form
 
 
 @pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
@@ -284,3 +283,224 @@ def test_should_not_expose_api_docs(client, path):
     response = client.get(path)
     assert response.status_code == 404
     assert_security_headers(response)
+
+
+# --- notes and week numbers ---------------------------------------------------
+
+
+def test_should_default_to_ruled_notes_without_week_numbers(client, captured):
+    assert post(client).status_code == 200
+    assert captured[0].notes == "lines"
+    assert captured[0].week_numbers is False
+
+
+@pytest.mark.parametrize("notes", ["lines", "dots", "none"])
+def test_should_pass_each_notes_mode_to_renderer(client, captured, notes):
+    assert post(client, notes=notes).status_code == 200
+    assert captured[0].notes == notes
+
+
+def test_should_treat_blank_notes_as_the_default(client, captured):
+    assert post(client, notes="").status_code == 200  # FastAPI: blank form value = absent
+    assert captured[0].notes == "lines"
+
+
+@pytest.mark.parametrize("notes", ["grid", "LINES", " lines", "<b>ZZQ"])
+def test_should_reject_unknown_notes_mode_with_fixed_message(client, captured, notes):
+    response = post(client, notes=notes)
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Unknown notes style; choose lines, dots or none."
+    assert "ZZQ" not in response.text
+    assert captured == []
+
+
+@pytest.mark.parametrize("value", ["on", "true", "1"])
+def test_should_turn_week_numbers_on_for_checkbox_values(client, captured, value):
+    assert post(client, week_numbers=value).status_code == 200
+    assert captured[0].week_numbers is True
+
+
+@pytest.mark.parametrize("value", ["", "off", "0", "false", "yes"])
+def test_should_leave_week_numbers_off_for_other_values(client, captured, value):
+    assert post(client, week_numbers=value).status_code == 200
+    assert captured[0].week_numbers is False
+
+
+# --- HEAD ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", ["/", "/robots.txt", "/sitemap.xml", "/health"])
+def test_head_returns_get_status_and_headers_without_a_body(client, path):
+    get = client.get(path)
+    head = client.head(path)
+    assert head.status_code == get.status_code == 200
+    assert head.content == b""
+    assert head.headers["content-type"] == get.headers["content-type"]
+    assert head.headers["content-length"] == get.headers["content-length"]
+    assert_security_headers(head)
+
+
+# --- sitemap lastmod ------------------------------------------------------------
+
+# 2026-03-04 23:30 UTC, which is already 2026-03-05 in UTC+1.
+MTIME = 1772667000.0
+
+
+def test_lastmod_is_the_utc_date_of_the_template_mtime_without_build_date():
+    assert web_app.sitemap_lastmod(None, MTIME) == "2026-03-04"
+
+
+def test_lastmod_prefers_a_valid_build_date():
+    assert web_app.sitemap_lastmod("2026-12-11", MTIME) == "2026-12-11"
+
+
+@pytest.mark.parametrize("bad", ["", "  ", "20261211", "2026-13-01", "2026-02-30",
+                                 "2026-1-01", "2026-12-11\n", "<x>", "2026-12-11T00:00"])
+def test_lastmod_ignores_an_invalid_build_date(bad):
+    assert web_app.sitemap_lastmod(bad, MTIME) == "2026-03-04"
+
+
+def test_sitemap_uses_build_date_from_environment(client, monkeypatch):
+    monkeypatch.setenv("APP_BUILD_DATE", "2031-05-06")
+    assert "<lastmod>2031-05-06</lastmod>" in client.get("/sitemap.xml").text
+
+
+def test_sitemap_falls_back_to_template_mtime(client, monkeypatch):
+    import datetime as dt
+    monkeypatch.delenv("APP_BUILD_DATE", raising=False)
+    mtime = web_app.INDEX_TEMPLATE_PATH.stat().st_mtime
+    expected = dt.datetime.fromtimestamp(mtime, dt.timezone.utc).date().isoformat()
+    assert f"<lastmod>{expected}</lastmod>" in client.get("/sitemap.xml").text
+
+
+def test_sitemap_does_not_stat_the_template_per_request(client, monkeypatch, tmp_path):
+    monkeypatch.delenv("APP_BUILD_DATE", raising=False)
+    monkeypatch.setattr(web_app, "INDEX_TEMPLATE_PATH", tmp_path / "gone.html")
+    response = client.get("/sitemap.xml")
+    assert response.status_code == 200
+    assert "<lastmod>" in response.text
+
+
+# --- static caching -------------------------------------------------------------
+
+
+def test_static_files_are_cached_for_a_day(client):
+    for path in ("/static/app.js", "/static/og-image.png"):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "public, max-age=86400", path
+        assert_security_headers(response)
+
+
+def run_cache_middleware(path, status, query=b""):
+    import anyio
+    sent = []
+
+    async def downstream(scope, receive, send):
+        await send({"type": "http.response.start", "status": status, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "path": path, "method": "GET", "headers": [],
+             "query_string": query}
+    anyio.run(web_app.StaticCacheMiddleware(downstream), scope, receive, send)
+    return dict(sent[0]["headers"]).get(b"cache-control")
+
+
+@pytest.mark.parametrize("status", [200, 206, 304])
+def test_web_fonts_are_cached_for_a_year_as_immutable(status):
+    assert run_cache_middleware("/static/fonts/PT_Sans-Web-Regular.woff2", status) == (
+        b"public, max-age=31536000, immutable")
+
+
+@pytest.mark.parametrize("path", [
+    "/static/fonts/../app.js",
+    "/static/fonts/..%2fapp.js",
+    "/static/fonts/..%2Fapp.js",
+    "/static/fonts/%2e%2e/app.js",
+])
+def test_dot_dot_out_of_fonts_does_not_get_the_immutable_policy(path):
+    assert run_cache_middleware(path, 200) == b"public, max-age=86400"
+
+
+@pytest.mark.parametrize("path", ["/static/../web/app.py", "/static/..%2fapp.py"])
+def test_dot_dot_out_of_static_gets_no_cache_control(path):
+    assert run_cache_middleware(path, 200) is None
+
+
+HASHED_ASSETS = ("app.js", "preview.js", "site.css")
+YEAR_IMMUTABLE = b"public, max-age=31536000, immutable"
+ONE_DAY = b"public, max-age=86400"
+
+
+def current_hash(name):
+    import hashlib
+    data = (Path(web_app.STATIC_DIR) / name).read_bytes()
+    return hashlib.sha256(data).hexdigest()[:10]
+
+
+@pytest.mark.parametrize("name", HASHED_ASSETS)
+@pytest.mark.parametrize("status", [200, 304])
+def test_assets_asked_for_by_their_current_hash_are_immutable(name, status):
+    query = f"v={current_hash(name)}".encode()
+    assert run_cache_middleware(f"/static/{name}", status, query) == YEAR_IMMUTABLE
+
+
+@pytest.mark.parametrize("name", HASHED_ASSETS)
+@pytest.mark.parametrize("query", [b"", b"v=0123456789", b"v=", b"x=1"])
+def test_assets_without_their_current_hash_keep_the_one_day_policy(name, query):
+    assert run_cache_middleware(f"/static/{name}", 200, query) == ONE_DAY
+
+
+def test_the_pages_asset_links_are_served_as_immutable(client):
+    page = client.get("/").text
+    links = re.findall(r'(?:src|href)="(/static/(?:app|preview)\.js\?v=[^"]+|'
+                       r'/static/site\.css\?v=[^"]+)"', page)
+    assert len(links) == 3
+    for link in links:
+        response = client.get(link)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == YEAR_IMMUTABLE.decode(), link
+
+
+def test_a_hash_only_makes_its_own_file_immutable():
+    query = f"v={current_hash('app.js')}".encode()
+    assert run_cache_middleware("/static/preview.js", 200, query) == ONE_DAY
+    assert run_cache_middleware("/static/og-image.png", 200, query) == ONE_DAY
+
+
+@pytest.mark.parametrize("path", ["/static/fonts/../app.js", "/static/fonts/..%2fapp.js",
+                                  "/static/./app.js", "/static//app.js"])
+def test_unnormalised_asset_paths_never_get_the_immutable_policy(path):
+    query = f"v={current_hash('app.js')}".encode()
+    assert run_cache_middleware(path, 200, query) == ONE_DAY
+
+
+def test_a_missing_asset_with_a_hash_is_not_cached():
+    query = f"v={current_hash('app.js')}".encode()
+    assert run_cache_middleware("/static/app.js", 404, query) is None
+
+
+def test_missing_static_files_are_not_cached():
+    assert run_cache_middleware("/static/fonts/nope.woff2", 404) is None
+    assert run_cache_middleware("/static/nope.js", 404) is None
+
+
+def test_registers_the_woff2_media_type_missing_from_slim_images(monkeypatch):
+    import mimetypes
+    # A db built from Python's defaults only, as in the alpine and slim images
+    # that have no /etc/mime.types.
+    monkeypatch.setattr(mimetypes, "_db", mimetypes.MimeTypes())
+    assert mimetypes.guess_type("a.woff2")[0] is None
+    web_app.register_media_types()
+    assert mimetypes.guess_type("a.woff2")[0] == "font/woff2"
+
+
+@pytest.mark.parametrize("path", ["/", "/health", "/sitemap.xml", "/staticx/a.js"])
+def test_pages_outside_static_get_no_cache_control_from_the_middleware(path):
+    assert run_cache_middleware(path, 200) is None

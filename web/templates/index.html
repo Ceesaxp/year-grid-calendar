@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>${page_title}</title>
+
+    <!-- SEO Meta Tags -->
+    <meta name="description" content="${page_description}">
+    <meta name="author" content="Year Grid Calendar">
+    <meta name="robots" content="index, follow">
+    <link rel="canonical" href="${base_url}/">
+
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="${base_url}/">
+    <meta property="og:title" content="${page_title}">
+    <meta property="og:description" content="${page_description}">
+    <meta property="og:image" content="${base_url}/static/og-image.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="${og_image_alt}">
+    <meta property="og:site_name" content="Year Grid Calendar">
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:url" content="${base_url}/">
+    <meta name="twitter:title" content="${page_title}">
+    <meta name="twitter:description" content="${page_description}">
+    <meta name="twitter:image" content="${base_url}/static/og-image.png">
+    <meta name="twitter:image:alt" content="${og_image_alt}">
+
+    <!-- JSON-LD Structured Data (data, not executed: allowed by the CSP) -->
+    <script type="application/ld+json">${jsonld_web_application}</script>
+    <script type="application/ld+json">${jsonld_faq_page}</script>
+
+    <!-- Favicons -->
+    <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png">
+    <link rel="icon" type="image/png" sizes="96x96" href="/static/favicon-96x96.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png">
+    <link rel="shortcut icon" href="/static/favicon.ico">
+
+    <!-- Apple Touch Icons -->
+    <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
+    <link rel="apple-touch-icon-precomposed" href="/static/apple-touch-icon-precomposed.png">
+
+    <!-- Android Chrome Icons -->
+    <link rel="icon" type="image/png" sizes="192x192" href="/static/android-chrome-192x192.png">
+    <link rel="icon" type="image/png" sizes="512x512" href="/static/android-chrome-512x512.png">
+
+    <!-- PWA Meta Tags -->
+    <meta name="theme-color" content="#E3E4E0">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="Year Grid Calendar">
+    <link rel="manifest" href="/static/manifest.json">
+
+    <link rel="preload" href="/static/fonts/PT_Sans-Web-Regular.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/static/fonts/PT_Sans-Web-Bold.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/static/site.css?v=${site_css_version}">
+    <script src="/static/preview.js?v=${preview_js_version}" defer></script>
+    <script src="/static/app.js?v=${app_js_version}" defer></script>
+</head>
+<body>
+    <header class="masthead">
+        <a class="wordmark" href="/">Year Grid Calendar</a>
+        <nav aria-label="Sections">
+            <a href="#how">How it works</a>
+            <a href="#events-format">Events file</a>
+            <a href="#printing">Printing</a>
+            <a href="#faq">Questions</a>
+        </nav>
+    </header>
+
+    <main>
+        <section class="maker" aria-labelledby="maker-title">
+            <div class="intro">
+                <h1 id="maker-title">The whole of <span data-year>${year}</span> on one sheet</h1>
+                <p>Every day runs left to right in 31 columns, one month after another, so the year reads as one unbroken line. Set it up here, check the preview, and print it at A1, A2 or A3.</p>
+                ${font_notice}
+            </div>
+
+            <div class="workbench">
+                <figure class="wall">
+                    <div class="sheet-scroll">
+                        <div class="sheet" id="sheet" data-style="clear" data-notes="lines" role="img" aria-label="Preview of the calendar sheet">
+                            <div class="sheet-title" id="sheet-title">${year}</div>
+                            <div class="grid" id="grid"></div>
+                        </div>
+                    </div>
+                    <figcaption>
+                        <span id="paper-caption">A1, 841 × 594 mm.</span>
+                        <button type="button" class="text-button" id="zoom" aria-pressed="false">Zoom in</button>
+                    </figcaption>
+                </figure>
+
+                <form class="controls" id="calendarForm" method="post" action="/generate" enctype="multipart/form-data" novalidate aria-label="Calendar settings">
+                    <div class="field">
+                        <label for="year">Year</label>
+                        <div class="year-stepper">
+                            <button type="button" id="year-prev" aria-label="Previous year">‹</button>
+                            <input type="number" id="year" name="year" value="${year}" min="${min_year}" max="${max_year}" inputmode="numeric" required>
+                            <button type="button" id="year-next" aria-label="Next year">›</button>
+                        </div>
+                    </div>
+
+                    <div class="field">
+                        <label for="title">Title</label>
+                        <input type="text" id="title" name="title" maxlength="200" placeholder="${year}">
+                    </div>
+
+                    <fieldset class="field">
+                        <legend>Style</legend>
+                        <div class="styles">
+${style_tiles}
+                        </div>
+                    </fieldset>
+
+                    <fieldset class="field">
+                        <legend>Paper</legend>
+                        <div class="segmented">
+${paper_choices}
+                        </div>
+                    </fieldset>
+
+                    <fieldset class="field">
+                        <legend>Space for notes</legend>
+                        <div class="segmented">
+                            <label><input type="radio" name="notes" value="lines" checked><span>Lines</span></label>
+                            <label><input type="radio" name="notes" value="dots"><span>Dots</span></label>
+                            <label><input type="radio" name="notes" value="none"><span>Blank</span></label>
+                        </div>
+                    </fieldset>
+
+                    <label class="check">
+                        <input type="checkbox" name="week_numbers" id="week_numbers" value="on">
+                        <span>Show week numbers on Mondays</span>
+                    </label>
+
+                    <div class="field">
+                        <label for="events_text">Events</label>
+                        <textarea id="events_text" name="events_text" rows="6" spellcheck="false">01jan  New Year
+14feb  Valentine's Day
+08mar  Международный женский день
+12apr  Mum's birthday
+10jul-24jul  Vacation
+31dec  New Year's Eve at the lake house</textarea>
+                        <p class="hint">One event per line: day, month, then the text. <a href="#events-format">See the format</a> or <button type="button" class="text-button" id="events-upload">upload a .txt file</button>.</p>
+                        <input type="file" id="events_file" name="events_file" accept=".txt,text/plain" class="visually-hidden" tabindex="-1" aria-hidden="true">
+                        <p class="file-status" id="file-status" hidden><span id="file-name"></span> <button type="button" class="text-button" id="file-remove">Remove</button></p>
+                        <p class="file-error" id="file-error" role="alert"></p>
+                    </div>
+
+                    <details class="advanced">
+                        <summary>Advanced: Custom fonts</summary>
+                        <p class="hint">Replace a face of the chosen style in the PDF. The preview keeps the style’s faces.</p>
+                        <div class="field">
+                            <label for="font">Regular font</label>
+                            <select id="font" name="font">
+                                ${regular_options}
+                            </select>
+                        </div>
+                        <div class="field">
+                            <label for="bold_font">Bold font</label>
+                            <select id="bold_font" name="bold_font">
+                                ${bold_options}
+                            </select>
+                        </div>
+                        <div class="field">
+                            <label for="title_font">Title font</label>
+                            <select id="title_font" name="title_font">
+                                ${title_options}
+                            </select>
+                        </div>
+                    </details>
+
+                    <div class="download-area">
+                        <button type="submit" class="download" id="download">Download A1 PDF</button>
+                        <p class="form-error" id="form-error" role="alert"></p>
+                    </div>
+                </form>
+            </div>
+        </section>
+
+        <section id="how" class="prose">
+            <h2>How the grid works</h2>
+            <p>The sheet has 31 columns and 13 rows. Days run left to right without breaks: when January ends, February starts in the next cell, marked by its name set on its side. Because the months don’t restart at the left edge, each row is a different slice of the year, and you can follow any stretch of weeks with your eye without turning a page.</p>
+            <p>Saturdays and Sundays are in red. After 31 December the sheet carries on into the first weeks of the next year in grey, so plans that cross New Year still have a place.</p>
+        </section>
+
+        <section id="events-format" class="prose">
+            <h2>Events file</h2>
+            <p>Type events in the box above or upload a plain text file in UTF-8. Write one event per line: two digits for the day, the first three letters of the month, at least one space, then the text. Any language works, including Cyrillic.</p>
+<pre><code>01jan  New Year
+01jan  Brunch with friends
+08mar  Международный женский день
+10jul-24jul  Vacation
+28-30sep  Conference
+# lines starting with # are ignored</code></pre>
+            <p>Several events can share a day. A range like <code>10jul-24jul</code> marks every day from the first date to the second; inside one month it can be shortened to <code>28-30sep</code>. A range must end after it starts and within the same year, and it takes in 29 February only in leap years. Lines that don’t follow the format are skipped.</p>
+            <p>The first ${max_event_lines} event lines are read, and each day keeps up to ${max_events_per_day} events. When a day runs out of room, its last line says how many more it has.</p>
+        </section>
+
+        <section id="printing" class="prose">
+            <h2>Printing</h2>
+            <p>Every style covers Latin and Cyrillic, so titles and events can be in English, Russian, Ukrainian and other languages that use those alphabets. The PDF is vector, so it stays sharp at any of the three sizes. A1 (841 × 594 mm) is the full wall size and leaves room to write in each day. A2 (594 × 420 mm) still works for short notes. A3 (420 × 297 mm) suits a desk or a door, with events kept short.</p>
+            <p>Most copy shops print A1 and A2 on plotters while you wait. Ask for “actual size” or 100% scaling so the grid isn’t shrunk to fit a margin.</p>
+        </section>
+
+        <section id="faq" class="prose">
+            <h2>Questions</h2>
+${faq_details}
+        </section>
+    </main>
+
+    <footer class="colophon">
+        <p>Year Grid Calendar. Fonts: PT Sans, IBM Plex, Source Serif 4, Prata, Oswald, Unbounded and Noto Sans, all under the SIL Open Font License.</p>
+    </footer>
+</body>
+</html>

@@ -110,6 +110,7 @@ docker buildx build \
     --platform linux/amd64 \
     --no-cache \
     -f Dockerfile.do \
+    --build-arg APP_BUILD_DATE="$(date -u +%F)" \
     -t "$FULL_IMAGE" \
     --push \
     .

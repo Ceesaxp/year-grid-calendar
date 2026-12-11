@@ -26,7 +26,26 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-# Stage 3: Runtime (no uv, no build tools)
+# Stage 3: WOFF2 web fonts subset from the verified TTFs. fonttools lives
+# only in this stage's venv; the runtime gets the .woff2 files alone.
+FROM python:3.12-alpine AS webfonts
+
+COPY --from=ghcr.io/astral-sh/uv:0.13.14 /uv /bin/uv
+
+ENV UV_PYTHON_DOWNLOADS=never \
+    UV_PYTHON=/usr/local/bin/python3.12 \
+    UV_PROJECT_ENVIRONMENT=/build/.venv \
+    UV_LINK_MODE=copy
+
+WORKDIR /build
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --only-group webfonts --no-install-project
+COPY fonts/SHA256SUMS /build/fonts/SHA256SUMS
+COPY web/build_webfonts.py /build/web/build_webfonts.py
+COPY --from=fonts /app/fonts/*.ttf /build/fonts/
+RUN /build/.venv/bin/python web/build_webfonts.py fonts /build/webfonts
+
+# Stage 4: Runtime (no uv, no build tools)
 FROM python:3.12-alpine
 
 WORKDIR /app
@@ -39,16 +58,22 @@ COPY web/ /app/web/
 
 # Verified fonts from the fonts stage
 COPY --from=fonts /app/fonts/*.ttf /app/fonts/
+COPY --from=webfonts /build/webfonts/*.woff2 /app/web/static/fonts/
 
 # Non-root user; /app stays root-owned so the app cannot modify its own code
 RUN adduser -D -u 1000 appuser
 USER appuser
+
+# Sitemap <lastmod>; deploy-do.sh passes `date -u +%F`. Blank or invalid
+# values fall back to the template file's modification date.
+ARG APP_BUILD_DATE=""
 
 # FORWARDED_ALLOW_IPS: uvicorn trusts X-Forwarded-For from any peer ("*").
 # Acceptable ONLY because port 8080 is never published publicly (compose binds
 # 127.0.0.1; DO exposes it only via its load balancer) and the proxy in front
 # sets X-Forwarded-For itself. Override with the proxy's address/CIDR if known.
 ENV PATH="/app/.venv/bin:$PATH" \
+    APP_BUILD_DATE="${APP_BUILD_DATE}" \
     PYTHONUNBUFFERED=1 \
     FORWARDED_ALLOW_IPS="*"
 
