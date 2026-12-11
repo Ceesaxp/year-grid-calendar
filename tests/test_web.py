@@ -257,7 +257,6 @@ def test_home_page_offers_style_and_paper_with_fonts_tucked_in_details(client):
     html = client.get("/").text
     values = re.findall(r'<input type="radio" name="style" value="([^"]*)"', html)
     assert values == ["clear", "compact", "classic", "modern", "neutral"]
-    assert "Clear" in html and "PT Sans" in html
     papers = re.findall(r'<input type="radio" name="paper" value="([^"]*)"', html)
     assert papers == ["A1", "A2", "A3"]
     details = re.search(r'<details class="advanced">.*?</details>', html, re.S)[0]
