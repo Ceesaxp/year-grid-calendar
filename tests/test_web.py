@@ -487,6 +487,30 @@ def test_unnormalised_asset_paths_never_get_the_immutable_policy(path):
     assert run_cache_middleware(path, 200, query) == ONE_DAY
 
 
+ONE_WEEK = b"public, max-age=604800"
+
+
+def test_year_named_og_images_are_cached_for_a_week():
+    assert run_cache_middleware("/static/og-image-2031.png", 200) == ONE_WEEK
+    assert run_cache_middleware("/static/og-image-2031.png", 304) == ONE_WEEK
+
+
+def test_the_generic_og_image_keeps_the_one_day_policy():
+    assert run_cache_middleware("/static/og-image.png", 200) == ONE_DAY
+
+
+@pytest.mark.parametrize("path", ["/static/og-image-31.png", "/static/og-image-2031.png.bak",
+                                  "/static/fonts/../og-image-2031.png",
+                                  "/static/./og-image-2031.png", "/static//og-image-2031.png",
+                                  "/static/x/og-image-2031.png"])
+def test_only_the_plain_year_og_image_path_gets_the_week_policy(path):
+    assert run_cache_middleware(path, 200) == ONE_DAY
+
+
+def test_a_missing_year_og_image_is_not_cached():
+    assert run_cache_middleware("/static/og-image-2031.png", 404) is None
+
+
 def test_a_missing_asset_with_a_hash_is_not_cached():
     query = f"v={current_hash('app.js')}".encode()
     assert run_cache_middleware("/static/app.js", 404, query) is None

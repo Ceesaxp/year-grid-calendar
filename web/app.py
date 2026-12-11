@@ -415,6 +415,10 @@ CACHEABLE_STATUSES = frozenset({200, 206, 304})
 # The page links these with ?v=<content hash>, so a new version is a new URL.
 HASHED_ASSETS = ("app.js", "preview.js", "site.css")
 ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable"
+# og-image-<year>.png: the URL moves on with the default year, but each build
+# re-renders the file in place, so cached for a week, never immutable.
+YEAR_OG_IMAGE = re.compile(r"og-image-\d{4}\.png")
+YEAR_OG_IMAGE_CACHE_CONTROL = "public, max-age=604800"
 
 
 def content_hash(path: Path) -> str:
@@ -433,7 +437,8 @@ def static_cache_policy(path: str, query: str = "") -> str | None:
     Decided on the decoded, normalised path, so "/static/fonts/../app.js" or
     "/static/fonts/..%2fapp.js" is not mistaken for a font. A path with any
     ".." segment never gets the immutable font policy. A hashed asset is
-    immutable only at its plain path with v= its current hash.
+    immutable only at its plain path with v= its current hash; a year's
+    og-image-<year>.png gets a week only at its plain path.
     """
     decoded = unquote(path)
     normalised = posixpath.normpath(decoded)
@@ -445,6 +450,8 @@ def static_cache_policy(path: str, query: str = "") -> str | None:
     if (decoded == normalised and name in ASSET_VERSIONS
             and parse_qs(query).get("v") == [ASSET_VERSIONS[name]]):
         return ASSET_CACHE_CONTROL
+    if decoded == normalised and YEAR_OG_IMAGE.fullmatch(name):
+        return YEAR_OG_IMAGE_CACHE_CONTROL
     return STATIC_CACHE_CONTROL
 
 
