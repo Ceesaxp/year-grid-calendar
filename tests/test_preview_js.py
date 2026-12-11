@@ -460,3 +460,77 @@ def test_strip_removes_exactly_pythons_whitespace():
     assert result["stripped"] == python
     assert result["sample"] == "a b"
     assert result["blank"] == ""
+
+
+# --- custom fonts: which file draws each slot of the preview -------------------
+
+STYLE_FACES = {"regular": "ygc-PT_Sans-Web-Regular", "bold": "ygc-PT_Sans-Web-Bold",
+               "title": "ygc-PT_Sans-Web-Bold"}
+BLANK = {"value": "", "family": ""}
+
+
+def test_effective_faces_without_overrides_are_the_style_faces():
+    overrides = {"regular": BLANK, "bold": BLANK, "title": BLANK}
+    assert call("effectiveFaces", STYLE_FACES, overrides) == STYLE_FACES
+    assert call("effectiveFaces", STYLE_FACES, {}) == STYLE_FACES
+
+
+def test_an_override_with_a_family_replaces_that_slot_only():
+    overrides = {"regular": {"value": "SourceSerif4-Regular", "family": "ygc-SourceSerif4-Regular"},
+                 "bold": BLANK, "title": BLANK}
+    assert call("effectiveFaces", STYLE_FACES, overrides) == dict(
+        STYLE_FACES, regular="ygc-SourceSerif4-Regular")
+    overrides = {"title": {"value": "Oswald-Bold", "family": "ygc-Oswald-Bold"}}
+    assert call("effectiveFaces", STYLE_FACES, overrides) == dict(STYLE_FACES, title="ygc-Oswald-Bold")
+
+
+def test_an_override_without_a_family_keeps_the_style_face_and_has_no_preview():
+    overrides = {"regular": BLANK, "bold": {"value": "Dropped-Bold", "family": ""}, "title": BLANK}
+    assert call("effectiveFaces", STYLE_FACES, overrides) == STYLE_FACES
+    assert call("unpreviewedSlots", overrides) == ["bold"]
+    assert call("unpreviewedSlots", {"regular": BLANK, "bold": BLANK, "title": BLANK}) == []
+    assert call("unpreviewedSlots", {"title": {"value": "Oswald-Bold",
+                                               "family": "ygc-Oswald-Bold"}}) == []
+
+
+RESET_HARNESS = r"""
+const fs = require('fs');
+const vm = require('vm');
+const sandbox = {};
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), sandbox);
+const api = sandbox.YGCPreview;
+const selects = () => [{ value: 'SourceSerif4-Regular' }, { value: 'Oswald-Bold' }, { value: '' }];
+const style = selects(), other = selects();
+const changed = [api.fontsAfterChange('style', style), api.fontsAfterChange('notes', other)];
+console.log(JSON.stringify({ changed, style: style.map((s) => s.value),
+                             other: other.map((s) => s.value) }));
+"""
+
+
+def test_choosing_a_style_sets_every_custom_font_back_to_the_style_default():
+    out = subprocess.run([node_or_skip(), "-e", RESET_HARNESS, str(PREVIEW_JS)],
+                         capture_output=True, text=True, timeout=20)
+    assert out.returncode == 0, out.stderr
+    result = json.loads(out.stdout)
+    assert result["style"] == ["", "", ""]
+    assert result["other"] == ["SourceSerif4-Regular", "Oswald-Bold", ""]
+    assert result["changed"] == [True, False]
+
+
+def test_page_resets_the_custom_fonts_when_the_style_radio_changes():
+    source = PREVIEW_JS.read_text(encoding="utf-8")
+    page = source[source.index("function initPage()"):]
+    handler = re.search(r'form\.addEventListener\("change", \(e\) => \{(.*?)\}\);', page, re.S)
+    assert handler, "the form's change handler takes the event"
+    body = handler[1]
+    assert "fontsAfterChange(e.target.name" in body
+    assert body.index("fontsAfterChange") < body.index("sync()")
+
+
+def test_page_applies_the_font_overrides_as_custom_properties_and_reloads_widths():
+    source = PREVIEW_JS.read_text(encoding="utf-8")
+    page = source[source.index("function initPage()"):]
+    assert 'setProperty("--face-" + slot' in page
+    assert 'removeProperty("--face-" + slot' in page
+    assert "document.fonts.load(" in page
+    assert "No preview" not in source  # the note's text lives in the template

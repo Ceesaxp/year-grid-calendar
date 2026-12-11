@@ -48,10 +48,13 @@ from calendar_core import (
     MAX_EVENTS_PER_DAY,
     NOTES_MODES,
     PAPER_SIZES,
+    REQUIRED_CHARS,
     Events,
     RenderOptions,
     create_calendar_pdf,
+    font_covers,
     parse_events_text,
+    register_font,
     setup_style,
     with_font_overrides,
 )
@@ -100,24 +103,32 @@ if STATIC_DIR.exists():
 
 # Get available fonts
 FONTS_DIR = Path(__file__).parent.parent / "fonts"
-BUNDLED_FONTS = []
 
-if FONTS_DIR.exists():
-    for font_file in FONTS_DIR.glob("*.ttf"):
-        font_name = font_file.stem
-        BUNDLED_FONTS.append(font_name)
 
-# Standard PDF fonts
-STANDARD_FONTS = [
-    "Helvetica",
-    "Helvetica-Bold",
-    "Courier",
-    "Courier-Bold",
-    "Times-Roman",
-    "Times-Bold",
-]
+def bundled_font_names(fonts_dir: Path) -> list[str]:
+    """The stems of the .ttf files in fonts_dir ([] if it does not exist),
+    skipping dotfiles such as macOS "._Name.ttf" resource forks."""
+    if not fonts_dir.exists():
+        return []
+    return [font_file.stem for font_file in fonts_dir.glob("*.ttf")
+            if not font_file.name.startswith(".")]
 
-ALL_FONTS = sorted(set(STANDARD_FONTS + BUNDLED_FONTS))
+
+BUNDLED_FONTS = bundled_font_names(FONTS_DIR)
+
+
+def offered_fonts(names: Iterable[str]) -> list[str]:
+    """The custom fonts on offer: of names, the font files that register and
+    have every character of REQUIRED_CHARS, sorted. The standard PDF fonts
+    (Helvetica, Times, Courier) cover only WinAnsi, so they are never offered;
+    Helvetica stays only the fallback for a style whose files are missing."""
+    return sorted({name for name in names
+                   if font_covers(register_font(name, ""), REQUIRED_CHARS)})
+
+
+# The custom font menus and their allowlist. Registers each bundled TTF once,
+# at startup, to read its character map.
+ALL_FONTS = offered_fonts(BUNDLED_FONTS)
 
 # Base URL configuration (set via environment variable or default)
 BASE_URL = os.getenv("BASE_URL", "https://yeargridcalendar.com")
@@ -140,7 +151,6 @@ MAX_FILE_SIZE = 1024 * 1024  # 1MB
 # Whole-request cap: the events file plus room for the other form fields and
 # multipart framing. Enforced before Starlette parses or spools the body.
 MAX_REQUEST_BYTES = env_int("MAX_REQUEST_BYTES", MAX_FILE_SIZE + 64 * 1024)
-ALLOWED_FONTS = set(ALL_FONTS)  # Will be updated after font discovery
 MIN_YEAR = 1900
 MAX_YEAR = 2200
 # From this month on, the form offers next year's calendar.
@@ -711,34 +721,49 @@ def generate_faq_details(faq: tuple[tuple[str, str], ...]) -> str:
     )
 
 
-def generate_font_options(selected=None):
-    """Generate HTML options for a custom regular font select."""
+def web_font_families(css: str) -> dict[str, str]:
+    """{font file stem: CSS family} of the per-file "ygc-<stem>" @font-face
+    rules in site.css: the fonts the live preview can draw. Read from the
+    served CSS, as the runtime image has the WOFF2 files but no SHA256SUMS."""
+    return {family.removeprefix("ygc-"): family
+            for family in re.findall(r'@font-face\s*{[^}]*font-family:\s*"(ygc-[^"]+)"', css)}
+
+
+WEB_FONT_FAMILIES = web_font_families(
+    (STATIC_DIR / "site.css").read_text(encoding="utf-8") if (STATIC_DIR / "site.css").exists() else "")
+
+
+def font_select_options(fonts, selected=None):
+    """HTML options for a custom font select: "Style default", then each font.
+    A font the preview can draw carries its CSS family in data-family."""
     options = [STYLE_DEFAULT_OPTION]
-
-    # Group fonts by family
-    regular_fonts = [f for f in ALL_FONTS if "Bold" not in f and "Italic" not in f]
-
-    for font in regular_fonts:
+    for font in fonts:
         sel = " selected" if font == selected else ""
-        options.append(f'<option value="{html.escape(font)}"{sel}>{html.escape(font)}</option>')
-
+        family = WEB_FONT_FAMILIES.get(font)
+        data = f' data-family="{html.escape(family)}"' if family else ""
+        options.append(f'<option value="{html.escape(font)}"{data}{sel}>{html.escape(font)}</option>')
     return "\n".join(options)
+
+
+def generate_font_options(selected=None):
+    """HTML options for the custom regular font select: no Bold, Black or Italic."""
+    regular_fonts = [f for f in ALL_FONTS
+                     if not any(w in f for w in ("Bold", "Black", "Italic"))]
+    return font_select_options(regular_fonts, selected)
 
 
 def generate_bold_font_options(selected=None):
-    """Generate HTML options for a custom bold or title font select."""
-    options = [STYLE_DEFAULT_OPTION]
-
-    # Prefer bold variants
-    bold_fonts = [f for f in ALL_FONTS if "Bold" in f]
+    """HTML options for the custom bold font select: Bold and Black faces,
+    or the regular ones if there are none."""
+    bold_fonts = [f for f in ALL_FONTS if "Bold" in f or "Black" in f]
     if not bold_fonts:
-        bold_fonts = [f for f in ALL_FONTS if "Bold" not in f and "Italic" not in f]
+        return generate_font_options(selected)
+    return font_select_options(bold_fonts, selected)
 
-    for font in bold_fonts:
-        sel = " selected" if font == selected else ""
-        options.append(f'<option value="{html.escape(font)}"{sel}>{html.escape(font)}</option>')
 
-    return "\n".join(options)
+def generate_title_font_options(selected=None):
+    """HTML options for the custom title font select: any offered face."""
+    return font_select_options(ALL_FONTS, selected)
 
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -867,13 +892,13 @@ def render_home_page(year: int) -> str:
             "app_js_version": ASSET_VERSIONS["app.js"],
         },
         markup={
-            "font_notice": FONT_NOTICE if len(BUNDLED_FONTS) == 0 else "",
+            "font_notice": FONT_NOTICE if not ALL_FONTS else "",
             "style_tiles": generate_style_tiles(str(year)),
             "paper_choices": generate_paper_choices(),
             "faq_details": generate_faq_details(FAQ),
             "regular_options": generate_font_options(),
             "bold_options": generate_bold_font_options(),
-            "title_options": generate_bold_font_options(),
+            "title_options": generate_title_font_options(),
         },
         json_values={
             "jsonld_web_application": web_application_ld(BASE_URL, description),

@@ -16,8 +16,7 @@ import web.app as web_app
 from conftest import assert_security_headers
 from calendar_core import DayEvent, FontSet
 
-FORM = {"year": "2026", "title": "", "font": "Helvetica",
-        "bold_font": "Helvetica-Bold", "title_font": "Helvetica-Bold"}
+FORM = {"year": "2026", "title": "", "font": "", "bold_font": "", "title_font": ""}
 
 
 @pytest.fixture

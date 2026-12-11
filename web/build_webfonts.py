@@ -6,8 +6,9 @@ Every TTF listed in fonts/SHA256SUMS must be in SRC_DIR; the run stops with
 a non-zero exit before writing anything if one is missing, or if a line of
 SHA256SUMS is malformed, names a path rather than a plain .ttf file name, or
 repeats a font. Each TTF becomes OUT_DIR/<name>.woff2, subset to Latin-1,
-Latin Extended bits used in Western European text, general punctuation, the
-euro, numero and trade marks, and basic Cyrillic plus Ukrainian. The default layout features (kern,
+Latin Extended-A, the Romanian comma-below letters, a few spacing modifiers,
+general punctuation, the euro, numero and trade marks, and basic Cyrillic
+plus Ukrainian. The default layout features (kern,
 liga, locl, mark...) are kept, plus tnum for tabular figures.
 
 The script only creates OUT_DIR and writes files in it; it deletes nothing.
@@ -24,7 +25,7 @@ from fontTools import subset
 SHA256SUMS = Path(__file__).resolve().parent.parent / "fonts" / "SHA256SUMS"
 
 UNICODE_RANGES = (
-    "U+0000-00FF", "U+0131", "U+0152-0153", "U+02C6", "U+02DA", "U+02DC",
+    "U+0000-00FF", "U+0100-017F", "U+0218-021B", "U+02C6", "U+02DA", "U+02DC",
     "U+2000-206F", "U+2116", "U+20AC", "U+2122", "U+2212",
     "U+0400-045F", "U+0490-0491",
 )

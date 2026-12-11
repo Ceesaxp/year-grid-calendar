@@ -358,10 +358,51 @@
     };
   }
 
+  // --- custom fonts -----------------------------------------------------------
+
+  // The PDF's three font slots (calendar_core.with_font_overrides): regular
+  // for day numbers, weekdays and events; bold for weekend numbers, month
+  // markers and the next year's digits; title for the title.
+  const FONT_SLOTS = ["regular", "bold", "title"];
+
+  // The CSS family drawing each slot: the chosen font's family if the preview
+  // has its web font, else the style's. overrides: {slot: {value, family}},
+  // value the chosen font ("" for the style's) and family its data-family.
+  // Unlike the PDF, there is no per-string fallback to another face of the
+  // style: a title Prata lacks letters for (Classic, "Ćevapi") stays in Prata
+  // here, the browser filling in the missing glyphs, while the PDF draws it
+  // in the style's bold face.
+  function effectiveFaces(styleFaces, overrides) {
+    const faces = {};
+    for (const slot of FONT_SLOTS) {
+      const chosen = overrides[slot];
+      faces[slot] = chosen && chosen.value && chosen.family ? chosen.family : styleFaces[slot];
+    }
+    return faces;
+  }
+
+  // Slots with a chosen font the preview cannot draw: the PDF still uses it.
+  function unpreviewedSlots(overrides) {
+    return FONT_SLOTS.filter((slot) => {
+      const chosen = overrides[slot];
+      return !!(chosen && chosen.value && !chosen.family);
+    });
+  }
+
+  // A new style takes all its own faces: choosing one (a change of the
+  // "style" field) sets every custom font select back to "Style default".
+  // True if the selects were reset.
+  function fontsAfterChange(fieldName, fontSelects) {
+    if (fieldName !== "style") return false;
+    for (const select of fontSelects) select.value = "";
+    return true;
+  }
+
   const api = {
     parseEvents, calendarCells, firstDayIndices, eventLabels,
     wrapEvent, eventLines, sheetLines, isoWeek, pyStrip, WEEKDAYS,
     mergeEventsText, textAfterUpload, checkEventsFile, eventsFileSlot, sanitizeTitle, titleScale,
+    effectiveFaces, unpreviewedSlots, fontsAfterChange,
   };
   if (typeof globalThis === "object" && !globalThis.YGCPreview) {
     globalThis.YGCPreview = Object.freeze(api);
@@ -386,7 +427,54 @@
       return Math.min(maxYear, Math.max(minYear, Number.isNaN(y) ? defaultYear : y));
     }
 
-    // Text widths in ems of the sheet's regular face, measured on a canvas.
+    // Custom fonts: each select's chosen font drives one slot of the sheet
+    // through --face-<slot>; site.css falls back to the style's --style-<slot>.
+    const FONT_SELECTS = { regular: "font", bold: "bold_font", title: "title_font" };
+    const unquote = (s) => s.trim().replace(/^["']|["']$/g, "");
+    let faces = { regular: "", bold: "", title: "" }, facesKey = "";
+    function fontOverrides() {
+      const overrides = {};
+      for (const slot of FONT_SLOTS) {
+        const select = $(FONT_SELECTS[slot]);
+        const option = select.options[select.selectedIndex];
+        overrides[slot] = { value: select.value, family: (option && option.dataset.family) || "" };
+      }
+      return overrides;
+    }
+    // Applies the selects to the sheet; true if a slot's face changed.
+    function applyFonts() {
+      const overrides = fontOverrides();
+      const styleFaces = {};
+      for (const slot of FONT_SLOTS) {
+        const chosen = overrides[slot];
+        if (chosen.value && chosen.family) {
+          sheet.style.setProperty("--face-" + slot, JSON.stringify(chosen.family));
+        } else {
+          sheet.style.removeProperty("--face-" + slot);
+        }
+        styleFaces[slot] = unquote(getComputedStyle(sheet).getPropertyValue("--style-" + slot));
+      }
+      const missing = unpreviewedSlots(overrides);
+      for (const slot of FONT_SLOTS) $(FONT_SELECTS[slot] + "-note").hidden = !missing.includes(slot);
+      faces = effectiveFaces(styleFaces, overrides);
+      const key = JSON.stringify(faces);
+      if (key === facesKey) return false;
+      facesKey = key;
+      // Widths change once a face's web font arrives.
+      if (document.fonts) {
+        for (const family of new Set(Object.values(faces))) {
+          if (!family) continue;
+          document.fonts.load("16px " + JSON.stringify(family)).then(() => {
+            resetMeasure();
+            render(false);
+          }, () => {});
+        }
+      }
+      return true;
+    }
+
+    // Text widths in ems of the sheet's regular face (the effective one:
+    // custom or the style's), measured on a canvas.
     const ctx = document.createElement("canvas").getContext("2d");
     let widths = new Map();
     function measure(s) {
@@ -398,7 +486,9 @@
       return w;
     }
     function resetMeasure() {
-      ctx.font = "100px " + getComputedStyle(sheet).fontFamily;
+      ctx.font = faces.regular
+        ? "100px " + JSON.stringify(faces.regular) + ", sans-serif"
+        : "100px " + getComputedStyle(sheet).fontFamily;
       widths = new Map();
     }
 
@@ -499,8 +589,8 @@
       document.querySelectorAll(".style-option").forEach((tile) => {
         tile.classList.toggle("is-checked", tile.dataset.key === style);
       });
-      if (sheet.dataset.style !== style) {
-        sheet.dataset.style = style;
+      sheet.dataset.style = style;
+      if (applyFonts()) { // the style or a custom font changed a face
         resetMeasure();
         render(false);
       }
@@ -562,7 +652,10 @@
     titleInput.addEventListener("input", renderTitleSoon);
     eventsInput.addEventListener("input", renderSoon);
     weeksInput.addEventListener("change", () => render(false));
-    form.addEventListener("change", sync);
+    form.addEventListener("change", (e) => {
+      fontsAfterChange(e.target.name, FONT_SLOTS.map((slot) => $(FONT_SELECTS[slot])));
+      sync(); // applies the selects: hides the notes and re-renders on a face change
+    });
     $("events-upload").addEventListener("click", () => fileInput.click());
     fileInput.addEventListener("change", () => {
       if (fileInput.files.length) readFile(fileInput.files[0]);

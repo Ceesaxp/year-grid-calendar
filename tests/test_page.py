@@ -43,8 +43,6 @@ def page(client):
     '<input type="radio" name="style" value="clear" checked>',
     '<input type="radio" name="paper" value="A1" checked>',
     '<option value="" selected>Style default</option>',
-    '<option value="Helvetica">Helvetica</option>',
-    '<option value="Helvetica-Bold">Helvetica-Bold</option>',
     f"The first {web_app.MAX_EVENT_LINES} event lines are read, and each day keeps "
     f"up to {web_app.MAX_EVENTS_PER_DAY} events.",
     f'<script src="/static/preview.js?v={web_app.ASSET_VERSIONS["preview.js"]}" defer></script>',
@@ -522,3 +520,141 @@ def test_preview_shows_the_credit_small_and_right_aligned_under_the_grid():
     rule = re.search(r"\.sheet-credit \{(.*?)\}", site_css(), re.S)[1]
     assert "position: absolute" in rule and "right: 0" in rule
     assert "font-size: 0.294cqw" in rule  # 7 pt at A1, as the PDF
+
+
+# --- custom fonts in the preview ---------------------------------------------------
+
+
+def ygc_faces():
+    """{family: [rule bodies]} of the per-file "ygc-" @font-face rules."""
+    faces = {}
+    for body in re.findall(r"@font-face\s*{([^}]*)}", site_css()):
+        family = re.search(r'font-family:\s*"([^"]+)"', body)[1]
+        if family.startswith("ygc-"):
+            faces.setdefault(family, []).append(body)
+    return faces
+
+
+def test_every_bundled_font_has_exactly_one_ygc_face_on_its_built_woff2():
+    from web import build_webfonts
+    stems = [Path(n).stem for n in build_webfonts.listed_ttfs()]
+    faces = ygc_faces()
+    assert sorted(faces) == sorted(f"ygc-{s}" for s in stems)
+    for stem in stems:
+        [body] = faces[f"ygc-{stem}"]
+        assert re.search(r'src:\s*url\("([^"]+)"\)', body)[1] == f"/static/fonts/{stem}.woff2"
+        for decl in ("font-weight: normal", "font-style: normal", "font-display: swap"):
+            assert decl in body, (stem, decl)
+
+
+SLOTS = ("regular", "bold", "title")
+
+
+@pytest.mark.parametrize("key", list(web_app.STYLES))
+def test_sheet_style_faces_are_the_styles_files(key):
+    from styles import STYLES
+    [body] = css_rules(rf'^\s*\.sheet\[data-style="{key}"\]\s*$')
+    for slot in SLOTS:
+        stem = getattr(STYLES[key], slot)
+        assert re.search(rf'--style-{slot}:\s*"ygc-{re.escape(stem)}"', body), (key, slot)
+
+
+def slot_family(selector):
+    [body] = css_rules(rf"^\s*{selector}\s*$")
+    return re.search(r"font-family:\s*([^;]+);", body)[1], body
+
+
+@pytest.mark.parametrize("selector, slot", [
+    (r"\.sheet", "regular"),  # day numbers, weekdays, events, week numbers, credit, "20"
+    (r"\.cell\.weekend \.n,\s*\.cell\.month span,\s*\.cell\.year b", "bold"),
+    (r"\.sheet-title", "title"),
+])
+def test_preview_slots_map_as_the_pdf_does(selector, slot):
+    family, body = slot_family(selector)
+    assert family.startswith(f"var(--face-{slot}, var(--style-{slot})")
+    # each face is one file at normal weight: never synthesise a bold
+    assert re.search(r"font-weight:\s*normal", body)
+
+
+def test_no_other_sheet_rule_sets_a_font_family_or_weight():
+    css = re.sub(r"/\*.*?\*/", "", site_css(), flags=re.S)
+    slot_selectors = (r"\.sheet", r"\.cell\.weekend \.n,\s*\.cell\.month span,\s*\.cell\.year b",
+                      r"\.sheet-title")
+    for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        selectors = selectors.strip()
+        if any(re.fullmatch(s, selectors) for s in slot_selectors):
+            continue
+        if re.search(r"\.sheet|\.cell|\.grid", selectors):
+            assert not re.search(r"font-family|font-weight", body), selectors
+
+
+def test_web_font_families_are_the_ygc_faces_of_site_css():
+    assert web_app.WEB_FONT_FAMILIES == {f.removeprefix("ygc-"): f for f in ygc_faces()}
+
+
+def test_font_options_carry_the_family_of_a_bundled_woff2_only(monkeypatch):
+    monkeypatch.setattr(web_app, "ALL_FONTS",
+                        ["PT_Sans-Web-Regular", "PT_Sans-Web-Bold", "Dropped-In", "Dropped-Bold"])
+    regular = web_app.generate_font_options()
+    bold = web_app.generate_bold_font_options()
+    assert ('<option value="PT_Sans-Web-Regular" data-family="ygc-PT_Sans-Web-Regular">'
+            'PT_Sans-Web-Regular</option>') in regular
+    assert ('<option value="PT_Sans-Web-Bold" data-family="ygc-PT_Sans-Web-Bold">'
+            'PT_Sans-Web-Bold</option>') in bold
+    assert '<option value="Dropped-In">Dropped-In</option>' in regular
+    assert '<option value="Dropped-Bold">Dropped-Bold</option>' in bold
+    assert regular.splitlines()[0] == web_app.STYLE_DEFAULT_OPTION
+    assert "data-family" not in web_app.STYLE_DEFAULT_OPTION
+
+
+def test_custom_fonts_hint_says_the_preview_uses_them(page):
+    details = re.search(r'<details class="advanced">.*?</details>', page, re.S)[0]
+    assert ('<p class="hint">Replace a face of the chosen style. '
+            "The preview and the PDF both use it.</p>") in details
+    assert "The preview keeps" not in page
+
+
+def test_each_custom_font_select_has_a_hidden_no_preview_note(page):
+    details = re.search(r'<details class="advanced">.*?</details>', page, re.S)[0]
+    for name in ("font", "bold_font", "title_font"):
+        assert (f'<p class="hint font-note" id="{name}-note" hidden>'
+                "No preview for this font; the PDF will use it.</p>") in details
+
+
+MENU_FONTS = ["Oswald-Bold", "Prata-Regular", "PT_Sans-Web-Bold", "PT_Sans-Web-Regular",
+              "Some-Italic", "Unbounded-Black"]
+
+
+def option_values(options_html):
+    return re.findall(r'<option value="([^"]*)"', options_html)
+
+
+def test_regular_menu_lists_fonts_without_bold_black_or_italic(monkeypatch):
+    monkeypatch.setattr(web_app, "ALL_FONTS", MENU_FONTS)
+    assert option_values(web_app.generate_font_options()) == [
+        "", "Prata-Regular", "PT_Sans-Web-Regular"]
+
+
+def test_bold_menu_lists_bold_and_black_fonts(monkeypatch):
+    monkeypatch.setattr(web_app, "ALL_FONTS", MENU_FONTS)
+    assert option_values(web_app.generate_bold_font_options()) == [
+        "", "Oswald-Bold", "PT_Sans-Web-Bold", "Unbounded-Black"]
+
+
+def test_title_menu_lists_every_offered_font(monkeypatch):
+    monkeypatch.setattr(web_app, "ALL_FONTS", MENU_FONTS)
+    assert option_values(web_app.generate_title_font_options()) == ["", *MENU_FONTS]
+
+
+def test_page_uses_the_title_menu_for_the_title_select(client, monkeypatch):
+    monkeypatch.setattr(web_app, "ALL_FONTS", MENU_FONTS)
+    page = client.get("/").text
+    title = re.search(r'<select id="title_font" name="title_font">(.*?)</select>', page, re.S)[1]
+    assert option_values(title) == ["", *MENU_FONTS]
+
+
+def test_font_options_escape_name_and_family(monkeypatch):
+    monkeypatch.setattr(web_app, "ALL_FONTS", ['A"&x'])
+    monkeypatch.setattr(web_app, "WEB_FONT_FAMILIES", {'A"&x': 'ygc-A"&x'})
+    options = web_app.generate_font_options()
+    assert '<option value="A&quot;&amp;x" data-family="ygc-A&quot;&amp;x">' in options

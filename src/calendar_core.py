@@ -5,6 +5,7 @@ import logging
 import math
 import re
 import threading
+import weakref
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -149,6 +150,141 @@ class FontSet:
 
 
 DEFAULT_FONTS = FontSet("Helvetica", "Helvetica-Bold", "Helvetica-Bold")
+
+
+def _char_range(first: int, last: int, *, without: str = "") -> str:
+    """The characters first..last (inclusive), less those in without."""
+    return "".join(chr(code) for code in range(first, last + 1) if chr(code) not in without)
+
+
+# Latin Extended-A letters of the Latin alphabets in common use. Rarer ones
+# (Maltese Ċ Ġ, Welsh Ŵ Ŷ, Sámi Ŋ, Ĳ, ŉ, ĸ, Ŀ...) are left to the per-string
+# fallback (pick_user_face): PT Sans and Source Serif 4 lack some of them.
+_LATIN_EXTENDED_A_LETTERS = "".join(dict.fromkeys(
+    "ĄąĆćĘęŁłŃńŚśŹźŻż"              # Polish
+    "ČčĎďĚěŇňŘřŠšŤťŮůŽž"           # Czech
+    "ĹĺĽľŔŕ"                       # Slovak (with the Czech letters)
+    "ŐőŰű"                         # Hungarian
+    "ĂăŞşŢţ"                       # Romanian (cedilla forms)
+    "ĐđĆćČčŠšŽž"                   # Croatian, Slovene
+    "ĀāČčĒēĢģĪīĶķĻļŅņŠšŪūŽž"       # Latvian
+    "ĄąČčĘęĖėĮįŠšŲųŪūŽž"           # Lithuanian
+    "ŠšŽž"                         # Estonian, Finnish loanwords
+    "ĞğİıŞş"                       # Turkish
+    "ŌōŒœ"                         # French ligatures; Ō for transliteration
+))
+
+# Characters a font must have to be offered as a custom font: ordinary text in
+# the EU's Latin-script languages (bar Maltese), Turkish and Croatian, and in
+# Russian, Ukrainian, Belarusian, Bulgarian, Serbian and Macedonian Cyrillic.
+REQUIRED_CHARS = (
+    _char_range(0x20, 0x7E)                              # Basic Latin
+    + _char_range(0xA0, 0xFF, without="­µ")    # Latin-1 but soft hyphen, µ
+    + _LATIN_EXTENDED_A_LETTERS
+    + "ȘșȚț"                                             # Romanian (comma-below forms)
+    + _char_range(0x400, 0x45F, without="ЀЍѐѝ")          # basic Cyrillic but the graves
+    + "Ґґ"                                               # Ukrainian
+)
+
+# The standard PDF fonts are drawn in WinAnsi encoding (about cp1252).
+_WINANSI = frozenset(bytes(range(256)).decode("cp1252", errors="ignore"))
+
+# Registered font object -> the characters it has glyphs for. Keyed on the
+# object, not its name, so a name later bound to another font is not stale.
+_COVERAGE: "weakref.WeakKeyDictionary[Any, frozenset[str]]" = weakref.WeakKeyDictionary()
+_COVERAGE_LOCK = threading.Lock()
+
+
+def _coverage(font_name: str) -> frozenset[str]:
+    """Characters the registered font has glyphs for (empty if not registered)."""
+    try:
+        font = pdfmetrics.getFont(font_name)
+    except KeyError:
+        return frozenset()
+    with _COVERAGE_LOCK:
+        covered = _COVERAGE.get(font)
+        if covered is None:
+            char_to_glyph = getattr(font.face, "charToGlyph", None)
+            covered = _WINANSI if char_to_glyph is None else frozenset(map(chr, char_to_glyph))
+            _COVERAGE[font] = covered
+        return covered
+
+
+def font_covers(font_name: str, chars: str) -> bool:
+    """True if the registered font has a glyph for every non-whitespace character
+    of chars. TTFs are checked against their glyph map; the standard PDF fonts
+    cover WinAnsi (cp1252)."""
+    covered = _coverage(font_name)
+    return all(ch.isspace() or ch in covered for ch in chars)
+
+
+def _best_face(text: str, faces: tuple[str, ...]) -> tuple[str, bool]:
+    """The first of faces that covers text, and True; if none does, the one
+    covering the most distinct characters (earliest winning ties), and False.
+
+    Each face's coverage is looked up once and intersected with the distinct
+    characters of text, so the cost is O(len(faces)) lookups plus set work
+    bounded by the alphabet of text, not its length (callers cap text at parse
+    time).
+    """
+    chars = {ch for ch in text if not ch.isspace()}
+    best, best_count = faces[0], -1
+    for face in faces:
+        count = len(chars & _coverage(face))
+        if count == len(chars):
+            return face, True
+        if count > best_count:
+            best, best_count = face, count
+    return best, False
+
+
+def pick_face(text: str, preferred: str, *fallbacks: str) -> str:
+    """The first of preferred, *fallbacks that covers text; if none does, the one
+    covering the most distinct characters, preferred winning ties."""
+    if not fallbacks:
+        return preferred
+    return _best_face(text, (preferred, *fallbacks))[0]
+
+
+# The bundled face with the widest script coverage, tried last for user text.
+WIDE_FALLBACK = "NotoSans-Regular"
+
+
+def _wide_fallback() -> tuple[str, ...]:
+    """WIDE_FALLBACK's registered name, registering its file on first need;
+    () if the file is not installed or fails to load."""
+    for path, name in list(_REGISTERED_FONTS.items()):
+        if name and Path(path).stem == WIDE_FALLBACK:
+            return (name,)
+    if find_font(WIDE_FALLBACK) is None:  # checked first: register_font warns on a miss
+        return ()
+    name = register_font(WIDE_FALLBACK, "")
+    return (name,) if name else ()
+
+
+def pick_user_face(text: str, preferred: str, *fallbacks: str) -> str:
+    """pick_face for user text: when no face of the style covers text, also try
+    WIDE_FALLBACK, registered only then, so plain renders never load it."""
+    face, covered = _best_face(text, (preferred, *fallbacks))
+    if covered:
+        return face
+    wide = _distinct(preferred, (*fallbacks, *_wide_fallback()))
+    return pick_face(text, preferred, *wide)
+
+
+def _distinct(preferred: str, faces: tuple[str, ...]) -> tuple[str, ...]:
+    """faces in order, without duplicates or preferred itself."""
+    return tuple(f for f in dict.fromkeys(faces) if f != preferred)
+
+
+def title_fallbacks(fonts: FontSet) -> tuple[str, ...]:
+    """The style's faces tried, in order, for a title fonts.title lacks glyphs for."""
+    return _distinct(fonts.title, (fonts.bold, fonts.regular))
+
+
+def event_fallbacks(fonts: FontSet) -> tuple[str, ...]:
+    """The style's faces tried, in order, for event text fonts.regular lacks glyphs for."""
+    return _distinct(fonts.regular, (fonts.bold,))
 
 
 NOTES_MODES = ("lines", "dots", "none")
@@ -588,23 +724,45 @@ def event_lines(
     before layout) is not 0, the last line becomes a muted "+N more", N
     counting the labels not shown plus hidden.
     """
-    lines, shown = _fill_lines(labels, font, size, max_width, max_lines)
+    return [(line, muted) for line, muted, _face in
+            event_runs(labels, font, size, max_width, max_lines, hidden)]
+
+
+def event_runs(
+    labels: list[tuple[str, bool]], font: str, size: float, max_width: float,
+    max_lines: int = EVENT_MAX_LINES, hidden: int = 0,
+    fallbacks: tuple[str, ...] | None = None,
+) -> list[tuple[str, bool, str]]:
+    """event_lines, with the face each line is measured and drawn in:
+    (line, muted, face).
+
+    With fallbacks (a tuple, possibly empty), each label is set in
+    pick_user_face(label, font, *fallbacks); with None, every label stays in
+    font. "+N more" always stays in font.
+    """
+    if fallbacks is None:
+        faces = [font] * len(labels)
+    else:
+        faces = [pick_user_face(text[:MAX_EVENT_LENGTH], font, *fallbacks)
+                 for text, _ in labels]
+    lines, shown = _fill_lines(labels, faces, size, max_width, max_lines)
     if shown == len(labels) and not hidden:
         return lines
-    lines, shown = _fill_lines(labels, font, size, max_width, max_lines - 1)
-    return lines + [(f"+{len(labels) - shown + hidden} more", True)]
+    lines, shown = _fill_lines(labels, faces, size, max_width, max_lines - 1)
+    return lines + [(f"+{len(labels) - shown + hidden} more", True, font)]
 
 
-def _fill_lines(labels, font, size, max_width, max_lines):
-    """Greedy layout of labels into max_lines; returns (lines, labels shown)."""
-    lines: list[tuple[str, bool]] = []
+def _fill_lines(labels, faces, size, max_width, max_lines):
+    """Greedy layout of labels, each in its face, into max_lines; returns
+    (lines, labels shown)."""
+    lines: list[tuple[str, bool, str]] = []
     shown = 0
-    for text, muted in labels:
+    for (text, muted), font in zip(labels, faces):
         left = max_lines - len(lines)
         if left <= 0:
             break
         wrapped = wrap_event(text, font, size, max_width, left)
-        lines += [(line, muted) for line in wrapped]
+        lines += [(line, muted, font) for line in wrapped]
         shown += bool(wrapped)
     return lines, shown
 
@@ -776,14 +934,17 @@ def _draw_day(c, x, y, value, date_obj, is_gray, day_events: list[DayEvent],
         c.setFillColor(WEEKEND_RED if not is_gray else DIMMED_RED)
         c.rect(x, y + CELL_HEIGHT - EVENT_BAR, CELL_WIDTH, EVENT_BAR, stroke=0, fill=1)
         labels = event_labels(day_events, first_in_row)
-        lines = event_lines(labels, fonts.regular, EVENT_SIZE, CELL_WIDTH - 2 * PADDING,
-                            hidden=hidden)
+        lines = event_runs(labels, fonts.regular, EVENT_SIZE, CELL_WIDTH - 2 * PADDING,
+                           hidden=hidden, fallbacks=event_fallbacks(fonts))
         text_color = GRAY_50 if is_gray else TEXT
         muted_color = LIGHT_GREY if is_gray else GRAPHITE
-        c.setFont(fonts.regular, EVENT_SIZE)
         line_y = baseline - DAY_SIZE * 0.35 - EVENT_LEADING
-        for line, muted in lines:
+        current_face = None
+        for line, muted, face in lines:
             c.setFillColor(muted_color if muted else text_color)
+            if face != current_face:
+                c.setFont(face, EVENT_SIZE)
+                current_face = face
             c.drawString(x + PADDING, line_y, line)
             free_top = line_y - 0.3 * EVENT_SIZE
             line_y -= EVENT_LEADING
@@ -863,8 +1024,9 @@ def create_calendar_pdf(
         c.scale(scale, scale)
 
     # Title: baseline a fixed distance above the grid
-    size = title_size(title, fonts.title)
-    c.setFont(fonts.title, size)
+    title_face = pick_user_face(title, fonts.title, *title_fallbacks(fonts))
+    size = title_size(title, title_face)
+    c.setFont(title_face, size)
     c.setFillColor(TEXT)
     c.drawString(GRID_X + BORDER, GRID_Y + GRID_HEIGHT + TITLE_GAP, title)
 

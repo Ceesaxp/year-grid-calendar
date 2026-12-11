@@ -3,7 +3,6 @@
 import dataclasses
 import io
 import logging
-import os
 import re
 import sys
 import time
@@ -16,6 +15,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.pdfmetrics import stringWidth
 
 import calendar_core
+from conftest import REPO_FONTS, bundled_fonts_dir, use_font_dir
 from calendar_core import (
     DEFAULT_FONTS,
     DayEvent,
@@ -321,41 +321,14 @@ def test_default_fonts_are_standard_helvetica():
 
 # --- fonts -------------------------------------------------------------------
 
-REPO_FONTS = Path(__file__).resolve().parent.parent / "fonts"
-# Every file the bundled print styles use (see fonts/SHA256SUMS).
-NEEDED_TTFS = [
-    "PT_Sans-Web-Regular", "PT_Sans-Web-Bold",
-    "IBMPlexSansCondensed-Regular", "IBMPlexSansCondensed-Bold", "Oswald-Bold",
-    "SourceSerif4-Regular", "SourceSerif4-Bold", "Prata-Regular",
-    "IBMPlexSans-Regular", "IBMPlexSans-Bold", "Unbounded-Black",
-    "NotoSans-Regular", "NotoSans-Bold",
-]
-
-
-def _font_dir_candidates():
-    yield REPO_FONTS
-    env_dir = os.environ.get("YGC_FONTS_DIR")
-    if env_dir:
-        yield Path(env_dir)
-
-
 @pytest.fixture
 def ttf_fonts(monkeypatch):
     """Point font lookup at a dir holding the bundled TTFs; skip if absent.
 
-    Looks in the repo's fonts/ dir, then in $YGC_FONTS_DIR. Each test gets a
-    fresh registration cache and a scratch copy of ReportLab's font registry.
+    Each test gets a fresh registration cache and a scratch copy of ReportLab's
+    font registry.
     """
-    for font_dir in _font_dir_candidates():
-        if all((font_dir / f"{n}.ttf").exists() for n in NEEDED_TTFS):
-            monkeypatch.setattr(calendar_core, "FONT_PATHS", [font_dir])
-            monkeypatch.setattr(calendar_core, "_REGISTERED_FONTS", {})
-            monkeypatch.setattr(pdfmetrics, "_fonts", dict(pdfmetrics._fonts))
-            return font_dir
-    pytest.skip(
-        "bundled TTF fonts not available: run fonts/download_fonts.sh "
-        "or set YGC_FONTS_DIR to a directory containing them"
-    )
+    return use_font_dir(monkeypatch, bundled_fonts_dir())
 
 
 @pytest.fixture
@@ -659,3 +632,230 @@ def test_cyrillic_word_wider_than_a_line_is_hyphenated(ttf_fonts):
     assert lines[0][:-1] + lines[1].split(" ")[0] == word
     assert all(stringWidth(line, regular, calendar_core.EVENT_SIZE) <= max_width
                for line in lines)
+
+
+# --- glyph coverage and font fallback --------------------------------------------
+
+
+def test_required_chars_are_the_common_european_latin_and_cyrillic_letters():
+    required = calendar_core.REQUIRED_CHARS
+    assert len(set(required)) == len(required)
+    codes = {ord(ch) for ch in required}
+    assert set(range(0x20, 0x7F)) <= codes
+    assert set(range(0xA0, 0x100)) - {0xAD, 0xB5} <= codes
+    assert not {0xAD, 0xB5} & codes  # soft hyphen (invisible), micro sign
+    assert set(range(0x400, 0x460)) - {0x400, 0x40D, 0x450, 0x45D} <= codes
+    assert not {0x400, 0x40D, 0x450, 0x45D} & codes  # Ѐ Ѝ ѐ ѝ
+    # Polish, Czech, Slovak, Hungarian, Romanian, Baltic, Turkish, Croatian, Ukrainian
+    for ch in "ąćęłńśźż čďěňřšťůž ĺľŕ őű ăşţ Șș Țț āēģīķļņū ėįų ğıİ đ Œœ Ґґ":
+        assert ch.isspace() or ch in required, ch
+    # rarer Extended-A letters are left to the per-string fallback
+    for ch in "ĊċĠġŴŵŶŷĲĳŉŊŋĸĿŀ":
+        assert ch not in required, ch
+    assert codes <= {*range(0x20, 0x7F), *range(0xA0, 0x180), *range(0x218, 0x21C),
+                     *range(0x400, 0x460), 0x490, 0x491}
+
+
+def test_every_bundled_font_but_prata_covers_the_required_chars(ttf_fonts):
+    from styles import STYLES
+    stems = {getattr(s, slot) for s in STYLES.values() for slot in ("regular", "bold", "title")}
+    covering = {stem for stem in stems
+                if calendar_core.font_covers(register_font(stem, ""), calendar_core.REQUIRED_CHARS)}
+    assert covering == stems - {"Prata-Regular"}
+
+
+def test_standard_fonts_cover_winansi_only():
+    assert calendar_core.font_covers("Helvetica", "café é") is True
+    assert calendar_core.font_covers("Helvetica", "ć") is False
+    assert calendar_core.font_covers("Helvetica-Bold", "Καλημέρα") is False
+
+
+def test_font_covers_ignores_whitespace():
+    assert calendar_core.font_covers("Helvetica", " \t\n　") is True
+
+
+def test_font_covers_reads_the_ttf_glyph_map(ttf_fonts):
+    prata = register_font("Prata-Regular", "")
+    pt_sans = register_font("PT_Sans-Web-Regular", "")
+    assert calendar_core.font_covers(prata, "ć") is False
+    assert calendar_core.font_covers(pt_sans, "ć") is True
+    assert calendar_core.font_covers(prata, "Семья 2027") is True
+
+
+@pytest.fixture
+def stub_coverage(monkeypatch):
+    """Font coverage backed by a face -> covered characters table."""
+    table: dict[str, str] = {}
+    monkeypatch.setattr(calendar_core, "_coverage", lambda face: frozenset(table[face]))
+    return table
+
+
+def test_pick_face_returns_the_first_covering_face(stub_coverage):
+    stub_coverage.update(A="ab", B="abc", C="abc")
+    assert calendar_core.pick_face("ab", "A", "B", "C") == "A"
+    assert calendar_core.pick_face("a c", "A", "B", "C") == "B"
+
+
+def test_pick_face_without_coverage_picks_the_best_partial_match(stub_coverage):
+    stub_coverage.update(A="a", B="abc", C="ab")
+    assert calendar_core.pick_face("abcd", "A", "B", "C") == "B"
+
+
+def test_pick_face_ties_go_to_the_preferred_face(stub_coverage):
+    stub_coverage.update(A="ab", B="bc", C="")
+    assert calendar_core.pick_face("abcd", "A", "B", "C") == "A"
+
+
+def test_pick_face_without_fallbacks_checks_nothing(monkeypatch):
+    def boom(face):
+        raise AssertionError("coverage looked up")
+    monkeypatch.setattr(calendar_core, "_coverage", boom)
+    assert calendar_core.pick_face("ć", "F") == "F"
+
+
+@pytest.fixture
+def get_font_calls(monkeypatch):
+    """Count pdfmetrics.getFont calls (one per coverage lookup)."""
+    calls = []
+    real = pdfmetrics.getFont
+
+    def spy(name):
+        calls.append(name)
+        return real(name)
+
+    monkeypatch.setattr(pdfmetrics, "getFont", spy)
+    return calls
+
+
+# 200 distinct characters, none of the standard fonts covers them all
+_MIXED_SCRIPT = "".join(chr(c) for c in [*range(0x41, 0x5B), *range(0x410, 0x450),
+                                         *range(0x4E00, 0x4E00 + 110)])
+
+
+def test_pick_face_looks_coverage_up_once_per_face_not_per_character(get_font_calls):
+    assert len(set(_MIXED_SCRIPT)) == 200
+    faces = ("Helvetica", "Helvetica-Bold", "Times-Roman")
+    assert calendar_core.pick_face(_MIXED_SCRIPT, *faces) == "Helvetica"
+    assert len(get_font_calls) <= len(faces), get_font_calls
+
+
+def test_pick_user_face_does_not_recheck_a_covering_first_pick(get_font_calls):
+    assert calendar_core.pick_user_face("Hello world", "Helvetica", "Helvetica-Bold") == "Helvetica"
+    assert get_font_calls == ["Helvetica"]
+
+
+def test_pick_user_face_without_a_covering_face_stays_bounded_by_faces(
+        get_font_calls, tmp_path, monkeypatch):
+    monkeypatch.setattr(calendar_core, "FONT_PATHS", [tmp_path])  # no WIDE_FALLBACK file
+    monkeypatch.setattr(calendar_core, "_REGISTERED_FONTS", {})
+    faces = ("Helvetica", "Helvetica-Bold", "Times-Roman")
+    assert calendar_core.pick_user_face(_MIXED_SCRIPT, *faces) == "Helvetica"
+    # once per face for the style, once more per face with WIDE_FALLBACK
+    assert len(get_font_calls) <= 2 * (len(faces) + 1), get_font_calls
+
+
+@pytest.fixture
+def drawn_faces(monkeypatch):
+    """Record (text, font name, font size) for every drawString while rendering."""
+    from reportlab.pdfgen import canvas as rl_canvas
+    calls: list[tuple[str, str, float]] = []
+    real = rl_canvas.Canvas.drawString
+
+    def spy(self, x, y, text, *args, **kwargs):
+        calls.append((text, self._fontname, self._fontsize))
+        return real(self, x, y, text, *args, **kwargs)
+
+    monkeypatch.setattr(rl_canvas.Canvas, "drawString", spy)
+    return calls
+
+
+def _render_style(key, title, events=None):
+    fonts = setup_style(key)
+    create_calendar_pdf(io.BytesIO(), 2027, title, events or {},
+                        options=RenderOptions(fonts=fonts))
+    return fonts
+
+
+def _face_of(calls, text):
+    faces = [face for drawn, face, _size in calls if drawn == text]
+    assert faces, f"{text!r} not drawn"
+    return faces[0]
+
+
+def test_classic_title_missing_from_prata_falls_back_to_the_bold_face(ttf_fonts, drawn_faces):
+    fonts = _render_style("classic", "Ćevapi 2027")
+    face = _face_of(drawn_faces, "Ćevapi 2027")
+    assert face != fonts.title
+    assert face == fonts.bold
+    assert calendar_core.font_covers(face, "Ćevapi 2027")
+
+
+def test_classic_title_measures_with_the_fallback_face(ttf_fonts, drawn_faces):
+    fonts = _render_style("classic", "Ćevapi 2027")
+    size = [s for text, _f, s in drawn_faces if text == "Ćevapi 2027"][0]
+    assert size == pytest.approx(calendar_core.title_size("Ćevapi 2027", fonts.bold))
+
+
+def test_classic_title_prata_covers_stays_in_prata(ttf_fonts, drawn_faces):
+    fonts = _render_style("classic", "Evening 2027")
+    assert _face_of(drawn_faces, "Evening 2027") == fonts.title
+
+
+def test_classic_event_the_regular_face_covers_stays_regular(ttf_fonts, drawn_faces):
+    fonts = _render_style("classic", "T", {(1, 5): [DayEvent("ćčšž")]})
+    assert _face_of(drawn_faces, "ćčšž") == fonts.regular
+
+
+def test_event_in_greek_falls_back_to_noto_sans_when_registered(ttf_fonts, drawn_faces):
+    noto = register_font("NotoSans-Regular", "")
+    fonts = _render_style("clear", "T", {(1, 6): [DayEvent("Καλημέρα")]})
+    assert not calendar_core.font_covers(fonts.regular, "Καλημέρα")
+    assert _face_of(drawn_faces, "Καλημέρα") == noto
+
+
+def test_fallback_event_lines_wrap_to_the_cell_in_the_face_drawn(ttf_fonts, drawn_faces):
+    noto = register_font("NotoSans-Regular", "")
+    text = "Καλημέρα κόσμε, σήμερα γιορτάζουμε τα γενέθλια της γιαγιάς"
+    _render_style("clear", "T", {(1, 6): [DayEvent(text)]})
+    max_width = calendar_core.CELL_WIDTH - 2 * calendar_core.PADDING
+    lines = [(t, f, s) for t, f, s in drawn_faces if t and t[0] in "Καλκσγτ"]
+    assert len(lines) >= calendar_core.EVENT_MAX_LINES  # also next year's 6 Jan
+    assert all(face == noto for _t, face, _s in lines)
+    assert all(stringWidth(t, face, s) <= max_width for t, face, s in lines)
+
+
+def test_event_in_greek_registers_noto_sans_on_demand(ttf_fonts, drawn_faces):
+    assert calendar_core._REGISTERED_FONTS == {}
+    _render_style("clear", "T", {(1, 6): [DayEvent("Καλημέρα")]})
+    face = _face_of(drawn_faces, "Καλημέρα")
+    assert face.startswith("NotoSans-Regular")
+    assert calendar_core.font_covers(face, "Καλημέρα")
+
+
+def test_event_in_greek_without_a_noto_sans_file_keeps_a_style_face(
+        ttf_fonts, drawn_faces, tmp_path, monkeypatch):
+    import shutil
+    for stem in ("PT_Sans-Web-Regular", "PT_Sans-Web-Bold"):
+        shutil.copy(ttf_fonts / f"{stem}.ttf", tmp_path)
+    monkeypatch.setattr(calendar_core, "FONT_PATHS", [tmp_path])
+    fonts = _render_style("clear", "T", {(1, 6): [DayEvent("Καλημέρα")]})
+    assert _face_of(drawn_faces, "Καλημέρα") in (fonts.regular, fonts.bold)
+
+
+def test_plain_latin_render_neither_registers_nor_embeds_noto_sans(ttf_fonts):
+    fonts = setup_style("clear")
+    buf = io.BytesIO()
+    create_calendar_pdf(buf, 2027, "Family 2027 ćčš", {(1, 5): [DayEvent("Dentist ćčšž")]},
+                        options=RenderOptions(fonts=fonts))
+    assert not any("NotoSans" in name for name in _embedded_base_fonts(buf.getvalue()))
+    assert not any(Path(p).stem.startswith("NotoSans")
+                   for p in calendar_core._REGISTERED_FONTS)
+
+
+def test_more_line_and_fixed_strings_stay_in_the_style_faces(ttf_fonts, drawn_faces):
+    register_font("NotoSans-Regular", "")
+    events = {(1, 6): [DayEvent("Καλημέρα")] * 4}
+    fonts = _render_style("clear", "T", events)
+    assert _face_of(drawn_faces, "Καλημέρα") != fonts.regular
+    assert _face_of(drawn_faces, "+2 more") == fonts.regular
+    assert _face_of(drawn_faces, "Wed") == fonts.regular

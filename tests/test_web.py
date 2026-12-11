@@ -8,7 +8,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 import web.app as web_app
-from conftest import assert_security_headers
+from conftest import (
+    assert_security_headers,
+    bundled_fonts_dir,
+    bundled_ttf_stems,
+    use_font_dir,
+)
 
 
 @pytest.fixture
@@ -18,8 +23,7 @@ def client():
 
 
 def generate(client, **overrides):
-    data = {"year": "2026", "title": "", "font": "Helvetica",
-            "bold_font": "Helvetica-Bold", "title_font": "Helvetica-Bold"}
+    data = {"year": "2026", "title": "", "font": "", "bold_font": "", "title_font": ""}
     files = overrides.pop("files", None)
     data.update(overrides)
     return client.post("/generate", data=data, files=files)
@@ -237,7 +241,9 @@ def test_should_treat_blank_custom_fonts_as_style_defaults(client, captured):
     assert captured[0].fonts == web_app.setup_style("classic")
 
 
-def test_custom_font_overrides_only_its_face(client, captured):
+def test_custom_font_overrides_only_its_face(client, captured, monkeypatch):
+    # a stand-in allowlist: Times-Bold needs no font file to register
+    monkeypatch.setattr(web_app, "ALL_FONTS", ["Times-Bold"])
     response = post(client, style="classic", title_font="Times-Bold")
     assert response.status_code == 200
     style_fonts = web_app.setup_style("classic")
@@ -504,3 +510,114 @@ def test_registers_the_woff2_media_type_missing_from_slim_images(monkeypatch):
 @pytest.mark.parametrize("path", ["/", "/health", "/sitemap.xml", "/staticx/a.js"])
 def test_pages_outside_static_get_no_cache_control_from_the_middleware(path):
     assert run_cache_middleware(path, 200) is None
+
+
+# --- the fonts on offer: bundled TTFs covering REQUIRED_CHARS ----------------------
+
+@pytest.fixture
+def font_dir(monkeypatch, tmp_path):
+    """Font lookup over a tmp_path dir of symlinks to the bundled TTFs; skip if absent."""
+    source = bundled_fonts_dir()
+    fonts = tmp_path / "fonts"
+    fonts.mkdir()
+    for stem in bundled_ttf_stems():
+        (fonts / f"{stem}.ttf").symlink_to(source / f"{stem}.ttf")
+    return use_font_dir(monkeypatch, fonts)
+
+
+def test_bundled_font_names_skip_dotfiles(tmp_path):
+    for name in ("Real-Regular.ttf", "._Real-Regular.ttf", ".Hidden.ttf", "notes.txt"):
+        (tmp_path / name).write_bytes(b"")
+    assert web_app.bundled_font_names(tmp_path) == ["Real-Regular"]
+
+
+def test_bundled_font_names_of_a_missing_dir_are_empty(tmp_path):
+    assert web_app.bundled_font_names(tmp_path / "absent") == []
+
+
+def test_offered_fonts_are_the_bundled_ttfs_covering_the_required_chars(font_dir):
+    stems = sorted(p.stem for p in font_dir.glob("*.ttf"))
+    offered = web_app.offered_fonts(stems)
+    assert "Prata-Regular" not in offered
+    for stem in ("PT_Sans-Web-Regular", "PT_Sans-Web-Bold", "SourceSerif4-Regular",
+                 "SourceSerif4-Bold", "Oswald-Bold", "Unbounded-Black",
+                 "NotoSans-Regular", "IBMPlexSans-Regular", "IBMPlexSansCondensed-Bold"):
+        assert stem in offered, stem
+    assert offered == sorted(set(stems) - {"Prata-Regular"})
+
+
+def test_an_extra_ttf_lacking_coverage_is_not_offered(font_dir):
+    (font_dir / "Extra-Regular.ttf").symlink_to((font_dir / "Prata-Regular.ttf").resolve())
+    (font_dir / "Wide-Regular.ttf").symlink_to((font_dir / "NotoSans-Regular.ttf").resolve())
+    assert web_app.offered_fonts(["Extra-Regular", "Wide-Regular"]) == ["Wide-Regular"]
+
+
+def test_unreadable_ttfs_are_not_offered_and_do_not_break_the_scan(font_dir):
+    (font_dir / "Empty-Regular.ttf").write_bytes(b"")
+    (font_dir / "Noise-Regular.ttf").write_bytes(bytes(range(256)) * 64)
+    assert web_app.offered_fonts(["Empty-Regular", "Noise-Regular", "NotoSans-Regular"]) == [
+        "NotoSans-Regular"]
+    assert web_app.offered_fonts(web_app.bundled_font_names(font_dir)) == sorted(
+        bundled_ttf_stems() - {"Prata-Regular"})
+
+
+def test_real_offered_fonts_override_the_style_faces_they_replace(
+        font_dir, client, captured, monkeypatch):
+    monkeypatch.setattr(web_app, "ALL_FONTS",
+                        web_app.offered_fonts(web_app.bundled_font_names(font_dir)))
+    response = post(client, style="clear", title_font="Oswald-Bold", font="SourceSerif4-Regular")
+    assert response.status_code == 200
+    (options,) = captured
+    assert options.fonts.title == "Oswald-Bold"
+    assert options.fonts.regular == "SourceSerif4-Regular"
+    assert options.fonts.bold == web_app.setup_style("clear").bold
+
+
+def _custom_font_values(html: str, select_id: str) -> list[str]:
+    body = re.search(rf'<select id="{select_id}"[^>]*>(.*?)</select>', html, re.S).group(1)
+    return [v for v in re.findall(r'value="([^"]*)"', body) if v]
+
+
+def test_fonts_dir_with_only_prata_shows_the_notice_and_empty_menus(
+        monkeypatch, tmp_path, client):
+    fonts = tmp_path / "fonts"
+    fonts.mkdir()
+    (fonts / "Prata-Regular.ttf").symlink_to(bundled_fonts_dir() / "Prata-Regular.ttf")
+    use_font_dir(monkeypatch, fonts)
+    names = web_app.bundled_font_names(fonts)
+    monkeypatch.setattr(web_app, "BUNDLED_FONTS", names)
+    monkeypatch.setattr(web_app, "ALL_FONTS", web_app.offered_fonts(names))
+    html = client.get("/").text
+    for select_id in ("font", "bold_font", "title_font"):
+        assert _custom_font_values(html, select_id) == [], select_id
+    assert web_app.FONT_NOTICE in html
+
+
+def test_offered_fonts_hide_the_notice(client, monkeypatch):
+    monkeypatch.setattr(web_app, "ALL_FONTS", ["NotoSans-Regular"])
+    assert web_app.FONT_NOTICE not in client.get("/").text
+
+
+def test_standard_pdf_fonts_are_never_offered():
+    assert web_app.offered_fonts(["Helvetica", "Helvetica-Bold", "Times-Bold", "Courier"]) == []
+    assert not {"Helvetica", "Helvetica-Bold", "Times-Roman", "Courier"} & set(web_app.ALL_FONTS)
+
+
+def test_home_page_does_not_offer_helvetica(client):
+    html = client.get("/").text
+    assert 'value="Helvetica' not in html and 'value="Times' not in html
+    assert 'value="Courier' not in html
+
+
+@pytest.mark.parametrize("field, label", [("font", "regular font"), ("bold_font", "bold font"),
+                                          ("title_font", "title font")])
+def test_a_removed_standard_font_is_refused_with_the_fixed_message(client, captured, field, label):
+    response = post(client, **{field: "Helvetica-Bold" if field != "font" else "Helvetica"})
+    assert response.status_code == 400
+    assert response.json()["detail"] == f"Unknown {label}; choose one of the listed fonts."
+    assert captured == []
+
+
+def test_health_counts_the_offered_fonts(client, monkeypatch):
+    monkeypatch.setattr(web_app, "ALL_FONTS", ["NotoSans-Regular", "NotoSans-Bold"])
+    assert client.get("/health").json()["total_fonts"] == 2

@@ -183,6 +183,10 @@ exits non-zero if a TTF listed in `fonts/SHA256SUMS` is missing from
 `web/static/fonts/` is gitignored. Its tests run only when the TTFs are in
 `fonts/` or in `$YGC_FONTS_DIR`.
 
+Without the built WOFF2s the page still works: the custom font options keep
+their `data-family`, but the browser cannot load those faces, so the live
+preview draws in `sans-serif`. Build them with the command above.
+
 ## Troubleshooting
 
 ### Import Errors
@@ -219,17 +223,28 @@ lsof -ti:8000 | xargs kill -9
 
 ### Font Not Found
 
-**Problem**: Custom fonts not working
+**Problem**: The styles print in Helvetica, or a custom font is ignored
 
-**Solution**: Use standard fonts for local development:
-- Helvetica (default)
-- Courier
-- Times-Roman
+**Solution**: Run `./fonts/download_fonts.sh` so the bundled TTFs are in
+`fonts/`. Without them every style falls back to Helvetica, and the web
+form's custom font menus are empty.
 
-Or ensure fonts are installed in:
-- `~/Library/Fonts`
-- `/Library/Fonts`
-- `/System/Library/Fonts`
+Custom fonts work differently in the CLI and on the web:
+
+- **CLI** (`-r/--font`, `-b/--bold-font`, `-T/--title-font`): each flag takes
+  a standard PDF font name (`Helvetica`, `Times-Bold`, `Courier`...) or a
+  `.ttf`/`.ttc` file name, with or without the extension (`SourceSerif4-Regular`).
+  Files are looked up in `fonts/`, then `~/Library/Fonts`, `/Library/Fonts`
+  and `/System/Library/Fonts`; names containing a path are refused. A file
+  that is not found or fails to load logs a warning, and that face keeps the
+  style's font. The CLI does no coverage check: the standard PDF fonts set
+  only WinAnsi (Western European) text. Where a title or event has letters
+  the chosen face lacks, it is drawn in a style face that has them, or in
+  Noto Sans.
+- **Web**: the menus offer only the TTFs in `fonts/` that cover
+  `calendar_core.REQUIRED_CHARS` (common European Latin and Cyrillic
+  letters). The standard PDF fonts are not offered, and any other name gets
+  a 400.
 
 ### File Upload Issues
 
