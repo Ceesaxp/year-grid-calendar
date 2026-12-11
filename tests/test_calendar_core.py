@@ -139,6 +139,30 @@ def test_should_start_a_range_from_feb_29_on_march_1_in_common_years():
     assert range_positions(events, "Ski") == {(3, 1): "start", (3, 2): "end"}
 
 
+def test_should_parse_at_most_max_event_lines_and_count_the_rest_as_skipped(caplog):
+    caplog.set_level(logging.DEBUG, logger="calendar_core")
+    lines = [f"{1 + i % 28:02d}{calendar_core.MONTH_ABBR[i // 28 % 12]}  e{i}"
+             for i in range(1005)]
+    text = "\n".join(["# comment", ""] + lines[:500] + ["# more", ""] + lines[500:])
+    events = parse_events_text(text, 2026)
+    assert calendar_core.MAX_EVENT_LINES == 1000
+    texts = {e.text for day in events.values() for e in day}
+    assert texts == {f"e{i}" for i in range(1000)}
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert warnings == ["Events: 5 lines skipped"]
+
+
+def test_should_parse_a_megabyte_of_ranges_quickly_within_the_caps():
+    line = "01jan-31dec  Whole year\n"
+    text = line * (1024 * 1024 // len(line))
+    started = time.perf_counter()
+    events = parse_events_text(text, 2028)
+    elapsed = time.perf_counter() - started
+    assert elapsed < 1.0, f"took {elapsed:.2f}s"
+    assert len(events) == 366
+    assert all(len(day) == calendar_core.MAX_EVENTS_PER_DAY for day in events.values())
+
+
 def test_should_parse_events_file_via_text_parser(tmp_path):
     path = tmp_path / "events.txt"
     path.write_text("25dec  Christmas\n", encoding="utf-8")

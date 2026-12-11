@@ -232,6 +232,7 @@ MARKER_FILL = 0.7  # month name length as a share of the cell height
 # Event text
 MAX_EVENT_LENGTH = 200  # characters kept per event at parse time
 MAX_EVENTS_PER_DAY = 10  # events kept per day; later ones are dropped
+MAX_EVENT_LINES = 1000  # event lines parsed; later ones count as skipped
 ELLIPSIS = "…"
 HYPHEN = "-"  # ends the first part of a word broken across lines
 
@@ -335,8 +336,10 @@ def parse_events_text(text: str, year: int) -> Events:
     """Parse events text and return dictionary of events by (month, day).
 
     Lines are "DDmmm  text" for one day, or "DDmmm-DDmmm  text" (short form
-    "DD-DDmmm  text" within a month) for every day of a range. Each day keeps
-    at most MAX_EVENTS_PER_DAY events, in file order.
+    "DD-DDmmm  text" within a month) for every day of a range. Only the first
+    MAX_EVENT_LINES lines that are not blank or comments are parsed, and each
+    day keeps at most MAX_EVENTS_PER_DAY events, in file order, so the result
+    is bounded whatever the input size.
 
     Args:
         text: Events file contents
@@ -350,12 +353,17 @@ def parse_events_text(text: str, year: int) -> Events:
 
     # Never log line contents: event text is private (see doc/SECURITY.md).
     skipped = 0
+    parsed = 0
     for line_no, line in enumerate(text.split("\n"), start=1):
         line = line.strip()
 
         # Skip empty lines and comments
         if not line or line.startswith("#"):
             continue
+        if parsed == MAX_EVENT_LINES:
+            skipped += 1
+            continue
+        parsed += 1
 
         match = _EVENT_LINE.match(line)
         if match and (match[2] or match[4]):
