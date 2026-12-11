@@ -2,9 +2,11 @@
 
 import html
 import io
+import json
 import logging
 import math
 import os
+import string
 import sys
 import time
 from collections import deque
@@ -567,7 +569,7 @@ def generate_font_options(selected=None):
 
     for font in regular_fonts:
         sel = " selected" if font == selected else ""
-        options.append(f'<option value="{font}"{sel}>{font}</option>')
+        options.append(f'<option value="{html.escape(font)}"{sel}>{html.escape(font)}</option>')
 
     return "\n".join(options)
 
@@ -583,9 +585,69 @@ def generate_bold_font_options(selected=None):
 
     for font in bold_fonts:
         sel = " selected" if font == selected else ""
-        options.append(f'<option value="{font}"{sel}>{font}</option>')
+        options.append(f'<option value="{html.escape(font)}"{sel}>{html.escape(font)}</option>')
 
     return "\n".join(options)
+
+
+TEMPLATES_DIR = Path(__file__).parent / "templates"
+INDEX_TEMPLATE_PATH = TEMPLATES_DIR / "index.html"
+# Loaded once, when the module is imported at startup.
+INDEX_TEMPLATE = string.Template(INDEX_TEMPLATE_PATH.read_text(encoding="utf-8"))
+
+FONT_NOTICE = (
+    '<div class="font-notice">💡 For best results and Unicode support, download '
+    "fonts: <code>./fonts/download_fonts.sh</code></div>"
+)
+
+
+def json_for_script(value: object) -> str:
+    """JSON for an inline <script type="application/ld+json"> block.
+
+    <, > and & are escaped as \\u sequences, so no value can close the
+    script element or open a comment, whatever text it holds.
+    """
+    return (
+        json.dumps(value, ensure_ascii=False)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+
+
+def render_template(
+    template: string.Template,
+    text: dict[str, object],
+    markup: dict[str, str],
+    json_values: dict[str, object],
+) -> str:
+    """Fill a template: text values are HTML-escaped, json_values are
+    JSON-escaped for a script block, markup is HTML built from escaped parts."""
+    mapping: dict[str, str] = {k: html.escape(str(v)) for k, v in text.items()}
+    mapping.update(markup)
+    mapping.update({k: json_for_script(v) for k, v in json_values.items()})
+    return template.substitute(mapping)
+
+
+def render_home_page() -> str:
+    """The home page HTML."""
+    return render_template(
+        INDEX_TEMPLATE,
+        text={
+            "base_url": BASE_URL,
+            "max_event_lines": MAX_EVENT_LINES,
+            "max_events_per_day": MAX_EVENTS_PER_DAY,
+        },
+        markup={
+            "font_notice": FONT_NOTICE if len(BUNDLED_FONTS) == 0 else "",
+            "style_options": generate_style_options(),
+            "paper_options": generate_paper_options(),
+            "regular_options": generate_font_options(),
+            "bold_options": generate_bold_font_options(),
+            "title_options": generate_bold_font_options(),
+        },
+        json_values={"jsonld_url": f"{BASE_URL}/"},
+    )
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -602,310 +664,7 @@ async def home():
     See SEO_IMPROVEMENTS.md for complete documentation.
     """
 
-    style_options = generate_style_options()
-    paper_options = generate_paper_options()
-    regular_options = generate_font_options()
-    bold_options = generate_bold_font_options()
-    title_options = generate_bold_font_options()
-
-    return f"""
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Year Grid Calendar Generator - Create Custom Printable Yearly Calendars</title>
-
-        <!-- SEO Meta Tags -->
-        <meta name="description" content="Free online year grid calendar generator. Create beautiful A1-sized printable yearly calendars in PDF format with custom fonts, titles, and events. Perfect for wall calendars and planning.">
-        <meta name="keywords" content="calendar generator, yearly calendar, printable calendar, PDF calendar, wall calendar, A1 calendar, custom calendar, year planner, 2024 calendar, 2025 calendar, 2026 calendar">
-        <meta name="author" content="Year Grid Calendar Generator">
-        <meta name="robots" content="index, follow">
-        <link rel="canonical" href="{BASE_URL}/">
-
-        <!-- Open Graph / Facebook -->
-        <meta property="og:type" content="website">
-        <meta property="og:url" content="{BASE_URL}/">
-        <meta property="og:title" content="Year Grid Calendar Generator - Create Custom Printable Yearly Calendars">
-        <meta property="og:description" content="Free online year grid calendar generator. Create beautiful A1-sized printable yearly calendars in PDF format with custom fonts, titles, and events.">
-        <meta property="og:image" content="{BASE_URL}/static/android-chrome-512x512.png">
-        <meta property="og:site_name" content="Year Grid Calendar Generator">
-
-        <!-- Twitter Card -->
-        <meta name="twitter:card" content="summary_large_image">
-        <meta name="twitter:url" content="{BASE_URL}/">
-        <meta name="twitter:title" content="Year Grid Calendar Generator - Create Custom Printable Yearly Calendars">
-        <meta name="twitter:description" content="Free online year grid calendar generator. Create beautiful A1-sized printable yearly calendars in PDF format with custom fonts, titles, and events.">
-        <meta name="twitter:image" content="{BASE_URL}/static/android-chrome-512x512.png">
-
-        <!-- JSON-LD Structured Data -->
-        <script type="application/ld+json">
-        {{
-          "@context": "https://schema.org",
-          "@type": "WebApplication",
-          "name": "Year Grid Calendar Generator",
-          "url": "{BASE_URL}/",
-          "description": "Free online year grid calendar generator for creating beautiful A1-sized printable yearly calendars in PDF format",
-          "applicationCategory": "UtilityApplication",
-          "operatingSystem": "Any",
-          "offers": {{
-            "@type": "Offer",
-            "price": "0",
-            "priceCurrency": "USD"
-          }},
-          "featureList": [
-            "Generate yearly calendars in PDF format",
-            "A1 size printable calendars",
-            "Custom fonts support",
-            "Add custom events and holidays",
-            "Unicode and Cyrillic support",
-            "Free to use"
-          ]
-        }}
-        </script>
-
-        <!-- Favicons -->
-        <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png">
-        <link rel="icon" type="image/png" sizes="96x96" href="/static/favicon-96x96.png">
-        <link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png">
-        <link rel="shortcut icon" href="/static/favicon.ico">
-
-        <!-- Apple Touch Icons -->
-        <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
-        <link rel="apple-touch-icon-precomposed" href="/static/apple-touch-icon-precomposed.png">
-
-        <!-- Android Chrome Icons -->
-        <link rel="icon" type="image/png" sizes="192x192" href="/static/android-chrome-192x192.png">
-        <link rel="icon" type="image/png" sizes="512x512" href="/static/android-chrome-512x512.png">
-
-        <!-- PWA Meta Tags -->
-        <meta name="theme-color" content="#667eea">
-        <meta name="apple-mobile-web-app-capable" content="yes">
-        <meta name="apple-mobile-web-app-status-bar-style" content="default">
-        <meta name="apple-mobile-web-app-title" content="Year Grid Calendar">
-        <link rel="manifest" href="/static/manifest.json">
-        <style>
-            * {{ margin: 0; padding: 0; box-sizing: border-box; }}
-            body {{
-                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-                background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-                min-height: 100vh;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                padding: 20px;
-            }}
-            .container {{
-                background: white;
-                border-radius: 16px;
-                box-shadow: 0 20px 60px rgba(0,0,0,0.3);
-                padding: 40px;
-                max-width: 600px;
-                width: 100%;
-            }}
-            h1 {{
-                color: #333;
-                margin-bottom: 10px;
-                font-size: 2em;
-            }}
-            .subtitle {{
-                color: #666;
-                margin-bottom: 30px;
-                font-size: 0.95em;
-            }}
-            .form-group {{
-                margin-bottom: 20px;
-            }}
-            label {{
-                display: block;
-                margin-bottom: 8px;
-                color: #444;
-                font-weight: 500;
-                font-size: 0.9em;
-            }}
-            input[type="number"],
-            input[type="text"],
-            input[type="file"],
-            textarea,
-            select {{
-                width: 100%;
-                padding: 12px;
-                border: 2px solid #e0e0e0;
-                border-radius: 8px;
-                font-size: 1em;
-                transition: border-color 0.3s;
-            }}
-            textarea {{
-                font-family: monospace;
-                resize: vertical;
-            }}
-            input:focus, select:focus, textarea:focus {{
-                outline: none;
-                border-color: #667eea;
-            }}
-            .file-input-wrapper {{
-                position: relative;
-                overflow: hidden;
-            }}
-            input[type="file"] {{
-                cursor: pointer;
-            }}
-            button {{
-                background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-                color: white;
-                border: none;
-                padding: 14px 32px;
-                font-size: 1.1em;
-                border-radius: 8px;
-                cursor: pointer;
-                width: 100%;
-                font-weight: 600;
-                transition: transform 0.2s, box-shadow 0.2s;
-            }}
-            button:hover {{
-                transform: translateY(-2px);
-                box-shadow: 0 10px 20px rgba(102, 126, 234, 0.4);
-            }}
-            button:active {{
-                transform: translateY(0);
-            }}
-            button:disabled {{
-                opacity: 0.7;
-                cursor: not-allowed;
-                transform: none;
-            }}
-            .info {{
-                background: #f0f4ff;
-                border-left: 4px solid #667eea;
-                padding: 15px;
-                margin-top: 20px;
-                border-radius: 4px;
-                font-size: 0.85em;
-                color: #555;
-            }}
-            .info strong {{ color: #333; }}
-            .spinner {{
-                display: none;
-                border: 3px solid #f3f3f3;
-                border-top: 3px solid #667eea;
-                border-radius: 50%;
-                width: 24px;
-                height: 24px;
-                animation: spin 1s linear infinite;
-                margin: 10px auto 0;
-            }}
-            @keyframes spin {{
-                0% {{ transform: rotate(0deg); }}
-                100% {{ transform: rotate(360deg); }}
-            }}
-            .loading button {{ opacity: 0.7; pointer-events: none; }}
-            .loading .spinner {{ display: block; }}
-            .font-notice {{
-                background: #fff3cd;
-                border-left: 4px solid #ffc107;
-                padding: 12px;
-                margin-bottom: 20px;
-                border-radius: 4px;
-                font-size: 0.85em;
-                color: #856404;
-            }}
-            .font-notice a {{
-                color: #856404;
-                font-weight: 600;
-                text-decoration: underline;
-            }}
-        </style>
-    </head>
-    <body>
-        <div class="container">
-            <header>
-                <h1>📅 Year Grid Calendar</h1>
-                <p class="subtitle">Generate a beautiful A1-sized yearly calendar PDF</p>
-            </header>
-
-            {f'<div class="font-notice">💡 For best results and Unicode support, download fonts: <code>./fonts/download_fonts.sh</code></div>' if len(BUNDLED_FONTS) == 0 else ''}
-
-            <main>
-            <form id="calendarForm" method="post" enctype="multipart/form-data" aria-label="Calendar generation form">
-                <div class="form-group">
-                    <label for="year">Year</label>
-                    <input type="number" id="year" name="year" value="2026" min="2000" max="2100" required>
-                </div>
-
-                <div class="form-group">
-                    <label for="title">Title (optional)</label>
-                    <input type="text" id="title" name="title" placeholder="Leave empty to use year as title">
-                </div>
-
-                <div class="form-group">
-                    <label for="style">Style</label>
-                    <select id="style" name="style">
-                        {style_options}
-                    </select>
-                </div>
-
-                <div class="form-group">
-                    <label for="paper">Paper</label>
-                    <select id="paper" name="paper">
-                        {paper_options}
-                    </select>
-                </div>
-
-                <details class="form-group">
-                    <summary>Advanced: Custom fonts</summary>
-
-                    <div class="form-group">
-                        <label for="font">Regular Font</label>
-                        <select id="font" name="font">
-                            {regular_options}
-                        </select>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="bold_font">Bold Font</label>
-                        <select id="bold_font" name="bold_font">
-                            {bold_options}
-                        </select>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="title_font">Title Font</label>
-                        <select id="title_font" name="title_font">
-                            {title_options}
-                        </select>
-                    </div>
-                </details>
-
-                <div class="form-group">
-                    <label for="events_text">Events (optional)</label>
-                    <textarea id="events_text" name="events_text" rows="5" placeholder="01jan  New Year&#10;10-24jul  Vacation"></textarea>
-                </div>
-
-                <div class="form-group">
-                    <label for="events_file">Events File (optional)</label>
-                    <input type="file" id="events_file" name="events_file" accept=".txt">
-                </div>
-
-                <button type="submit" id="submitBtn">Generate Calendar PDF</button>
-                <div class="spinner"></div>
-
-                <div class="info">
-                    <strong>Events format</strong> (typed above, in a file, or both):<br>
-                    <code>01jan  New Year<br>01jan  Brunch<br>10jul-24jul  Vacation<br>28-30sep  Conference</code><br>
-                    <small>One event per line: DDMMM, or a range DDMMM-DDMMM or DD-DDMMM, then spaces and the description. Several events per day are fine. Up to {MAX_EVENT_LINES} lines and {MAX_EVENTS_PER_DAY} events per day. Supports Unicode (Cyrillic, etc.)</small>
-                </div>
-            </form>
-            </main>
-
-            <footer style="margin-top: 30px; padding-top: 20px; border-top: 1px solid #e0e0e0; text-align: center; font-size: 0.85em; color: #666;">
-                <p>Free year grid calendar generator for creating custom printable calendars</p>
-            </footer>
-        </div>
-
-        <script src="/static/app.js" defer></script>
-    </body>
-    </html>
-    """
+    return render_home_page()
 
 
 @app.post("/generate")
