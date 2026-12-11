@@ -780,9 +780,9 @@ INDEX_TEMPLATE = string.Template(INDEX_TEMPLATE_PATH.read_text(encoding="utf-8")
 INDEX_TEMPLATE_MTIME = INDEX_TEMPLATE_PATH.stat().st_mtime
 
 FONT_NOTICE = (
-    '<p class="font-notice">The bundled fonts are not installed, so the PDF falls '
-    "back to Helvetica. Run <code>./fonts/download_fonts.sh</code> for the styles "
-    "and Cyrillic.</p>"
+    '<p class="font-notice">No font with full Latin and Cyrillic coverage is '
+    "installed, so the PDF falls back to Helvetica. Run "
+    "<code>./fonts/download_fonts.sh</code> for the styles and Cyrillic.</p>"
 )
 
 

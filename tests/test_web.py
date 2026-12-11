@@ -617,6 +617,13 @@ def test_fonts_dir_with_only_prata_shows_the_notice_and_empty_menus(
     assert web_app.FONT_NOTICE in html
 
 
+def test_font_notice_holds_when_only_fonts_lacking_coverage_are_present():
+    text = web_app.FONT_NOTICE
+    assert "bundled fonts are not installed" not in text
+    assert "No font with full Latin and Cyrillic coverage is installed" in text
+    assert "<code>./fonts/download_fonts.sh</code>" in text
+
+
 def test_offered_fonts_hide_the_notice(client, monkeypatch):
     monkeypatch.setattr(web_app, "ALL_FONTS", ["NotoSans-Regular"])
     assert web_app.FONT_NOTICE not in client.get("/").text
