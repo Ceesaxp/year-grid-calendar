@@ -714,6 +714,44 @@ def test_pick_face_without_fallbacks_checks_nothing(monkeypatch):
 
 
 @pytest.fixture
+def get_font_calls(monkeypatch):
+    """Count pdfmetrics.getFont calls (one per coverage lookup)."""
+    calls = []
+    real = pdfmetrics.getFont
+
+    def spy(name):
+        calls.append(name)
+        return real(name)
+
+    monkeypatch.setattr(pdfmetrics, "getFont", spy)
+    return calls
+
+
+# 200 distinct characters, none of the standard fonts covers them all
+_MIXED_SCRIPT = "".join(chr(c) for c in [*range(0x41, 0x5B), *range(0x410, 0x450),
+                                         *range(0x4E00, 0x4E00 + 110)])
+
+
+def test_pick_face_looks_coverage_up_once_per_face_not_per_character(get_font_calls):
+    assert len(set(_MIXED_SCRIPT)) == 200
+    faces = ("Helvetica", "Helvetica-Bold", "Times-Roman")
+    assert calendar_core.pick_face(_MIXED_SCRIPT, *faces) == "Helvetica"
+    assert len(get_font_calls) <= len(faces), get_font_calls
+
+
+def test_pick_user_face_does_not_recheck_a_covering_first_pick(get_font_calls):
+    assert calendar_core.pick_user_face("Hello world", "Helvetica", "Helvetica-Bold") == "Helvetica"
+    assert get_font_calls == ["Helvetica"]
+
+
+def test_pick_user_face_without_a_covering_face_stays_bounded_by_faces(get_font_calls):
+    faces = ("Helvetica", "Helvetica-Bold", "Times-Roman")
+    assert calendar_core.pick_user_face(_MIXED_SCRIPT, *faces) == "Helvetica"
+    # once per face for the style, once more per face with WIDE_FALLBACK
+    assert len(get_font_calls) <= 2 * (len(faces) + 1), get_font_calls
+
+
+@pytest.fixture
 def drawn_faces(monkeypatch):
     """Record (text, font name, font size) for every drawString while rendering."""
     from reportlab.pdfgen import canvas as rl_canvas

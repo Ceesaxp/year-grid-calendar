@@ -217,24 +217,32 @@ def font_covers(font_name: str, chars: str) -> bool:
     return all(ch.isspace() or ch in covered for ch in chars)
 
 
-def pick_face(text: str, preferred: str, *fallbacks: str) -> str:
-    """The first of preferred, *fallbacks that covers text; if none does, the one
-    covering the most distinct characters, preferred winning ties.
+def _best_face(text: str, faces: tuple[str, ...]) -> tuple[str, bool]:
+    """The first of faces that covers text, and True; if none does, the one
+    covering the most distinct characters (earliest winning ties), and False.
 
-    Only distinct characters are checked, so the cost is bounded by the
-    alphabet of text, not its length (callers cap text at parse time).
+    Each face's coverage is looked up once and intersected with the distinct
+    characters of text, so the cost is O(len(faces)) lookups plus set work
+    bounded by the alphabet of text, not its length (callers cap text at parse
+    time).
     """
-    if not fallbacks:
-        return preferred
     chars = {ch for ch in text if not ch.isspace()}
-    best, best_count = preferred, -1
-    for face in (preferred, *fallbacks):
-        count = sum(font_covers(face, ch) for ch in chars)
+    best, best_count = faces[0], -1
+    for face in faces:
+        count = len(chars & _coverage(face))
         if count == len(chars):
-            return face
+            return face, True
         if count > best_count:
             best, best_count = face, count
-    return best
+    return best, False
+
+
+def pick_face(text: str, preferred: str, *fallbacks: str) -> str:
+    """The first of preferred, *fallbacks that covers text; if none does, the one
+    covering the most distinct characters, preferred winning ties."""
+    if not fallbacks:
+        return preferred
+    return _best_face(text, (preferred, *fallbacks))[0]
 
 
 # The bundled face with the widest script coverage, tried last for user text.
@@ -256,8 +264,8 @@ def _wide_fallback() -> tuple[str, ...]:
 def pick_user_face(text: str, preferred: str, *fallbacks: str) -> str:
     """pick_face for user text: when no face of the style covers text, also try
     WIDE_FALLBACK, registered only then, so plain renders never load it."""
-    face = pick_face(text, preferred, *fallbacks)
-    if font_covers(face, text):
+    face, covered = _best_face(text, (preferred, *fallbacks))
+    if covered:
         return face
     wide = _distinct(preferred, (*fallbacks, *_wide_fallback()))
     return pick_face(text, preferred, *wide)
