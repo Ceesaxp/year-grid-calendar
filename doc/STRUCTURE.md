@@ -12,9 +12,13 @@ year-grid-calendar/
 │
 ├── web/                          # Web service components
 │   ├── app.py                    # FastAPI web application
-│   ├── templates/index.html      # Home page template (string.Template)
+│   ├── templates/                # Page templates (string.Template)
+│   │   └── index.html            # Home page: the maker and the help sections
 │   ├── build_webfonts.py         # Build step: WOFF2 subsets of the TTFs
-│   ├── static/                   # Icons, manifest, app.js, og-image.png
+│   ├── static/                   # Icons, manifest, og-image.png and:
+│   │   ├── site.css              # The page's styles, @font-face and the sheet
+│   │   ├── preview.js            # Live sheet preview; mirrors calendar_core
+│   │   ├── app.js                # Download: posts the form, saves the PDF
 │   │   └── fonts/                # Built *.woff2 (gitignored; made in Docker)
 │   └── Dockerfile                # Container definition for web service
 │
@@ -84,7 +88,23 @@ year-grid-calendar/
 - `GET`/`HEAD /robots.txt`, `/sitemap.xml` - SEO; the sitemap's `<lastmod>`
   is `APP_BUILD_DATE` (YYYY-MM-DD) or else the template file's modification date
 - `/static/*` - Static files: `Cache-Control: public, max-age=86400`, and
-  `public, max-age=31536000, immutable` for `/static/fonts/*`
+  `public, max-age=31536000, immutable` for `/static/fonts/*` and for a
+  hashed asset asked for by its current hash (below)
+
+**Asset hashing**: at import `web/app.py` hashes `app.js`, `preview.js` and
+`site.css` (first 10 hex characters of the SHA-256, in `ASSET_VERSIONS`), and
+the page links them as `/static/app.js?v=<hash>`. A request at the file's plain
+path whose `v=` equals its current hash is cached for a year as immutable; any
+other `v=`, or none, keeps the one-day policy. Editing a file changes its URL
+at the next start, so browsers never keep a stale script or stylesheet.
+
+**Page scripts**: `preview.js` draws the sheet from the form as the PDF lays
+it out. Its pure functions (events parsing, cells, labels, line wrapping,
+title cleaning and fitting, events file checks) are exposed as
+`globalThis.YGCPreview` and tested in Node against `calendar_core`
+(`tests/test_preview_js.py`); `initPage` is the DOM part. `app.js` checks the
+year, posts the form to `/generate` and saves the PDF
+(`tests/test_client_js.py`).
 
 **Page template**: `web/templates/index.html` is loaded once at startup and
 filled with `string.Template.substitute`. Text values are HTML-escaped; the
