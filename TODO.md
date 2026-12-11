@@ -85,7 +85,9 @@ Follow-ups: `test_live_server.py::test_should_close_connection_after_streamed_41
 ### PR 3: site redesign and SEO
 
 - [x] Mock-up approved 2026-12-11: `doc/mockups/site/` (concrete wall + white sheet, PT Sans, red only for weekends and events; live preview as hero, sticky on desktop; style samples show the title; events typed in a box)
-- [ ] Build the approved design (CSP-compatible: JS in static files only)
-- [ ] SEO: titles/descriptions that name the year, real content sections (how it works, events format, printing, FAQ + FAQPage JSON-LD)
-- [ ] SEO: 1200×630 social image, sitemap lastmod, `HEAD /` support, form default year, year range consistent with server
+- [x] Build the approved design (CSP-compatible: JS in static files only)
+- [x] SEO: titles/descriptions that name the year, real content sections (how it works, events format, printing, FAQ + FAQPage JSON-LD)
+- [x] SEO: 1200×630 social image, sitemap lastmod, `HEAD /` support, form default year, year range consistent with server
 - [ ] Maybe: per-year pages (`/2027`) if they carry real content
+- [ ] App icons and `web/static/README.md` still show the old purple 📅 design
+- [ ] Regenerate `web/static/og-image.png` after 1 October each year (`doc/DEPLOYMENT.md`)
