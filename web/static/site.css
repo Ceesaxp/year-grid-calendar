@@ -96,12 +96,14 @@ a { color: inherit; text-underline-offset: 0.18em; }
 .sheet > * { margin-left: calc(100cqw * 17 / 841); margin-right: calc(100cqw * 17 / 841); }
 .sheet.zoomed { width: 260%; }
 
+/* --title-fit (preview.js) shrinks a title wider than the grid to fit it */
 .sheet-title {
+  --title-size: 3.1cqw;
   font-weight: 700;
-  font-size: 3.1cqw;
+  font-size: calc(var(--title-size) * var(--title-fit, 1));
   line-height: 1;
   margin-bottom: 1.25cqw;
-  white-space: nowrap; overflow: hidden;
+  white-space: nowrap;
 }
 .grid {
   display: grid;
@@ -184,7 +186,7 @@ a { color: inherit; text-underline-offset: 0.18em; }
 .sheet[data-style="neutral"] { font-family: "Noto Sans", sans-serif; }
 .sheet[data-style="compact"] .sheet-title { font-family: "Oswald", sans-serif; }
 .sheet[data-style="classic"] .sheet-title { font-family: "Prata", serif; font-weight: 400; }
-.sheet[data-style="modern"]  .sheet-title { font-family: "Unbounded", sans-serif; font-weight: 900; font-size: 2.6cqw; }
+.sheet[data-style="modern"]  .sheet-title { font-family: "Unbounded", sans-serif; font-weight: 900; --title-size: 2.6cqw; }
 
 .wall figcaption {
   display: flex; gap: 1rem; align-items: baseline; justify-content: space-between;

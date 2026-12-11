@@ -288,6 +288,24 @@
     return Math.ceil(((t - y0) / 864e5 + 1) / 7);
   }
 
+  // --- the sheet title --------------------------------------------------------
+
+  // Characters Python's str.isprintable() refuses (other than the space),
+  // which web/app.py sanitize_title drops, keeping only tab and newline.
+  const UNPRINTABLE = /(?![ \t\n])[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}]/gu;
+
+  // The title as the server's sanitize_title cleans it: unprintable characters
+  // dropped, then runs of whitespace collapsed to one space and the ends trimmed.
+  function sanitizeTitle(raw) {
+    return pySplit(raw.replace(UNPRINTABLE, "")).join(" ");
+  }
+
+  // calendar_core.title_size: a title wider than the grid's inside is shrunk
+  // to fit it; a narrower one keeps its size. Widths in any one unit.
+  function titleScale(textWidth, inside) {
+    return textWidth > inside ? inside / textWidth : 1;
+  }
+
   // --- the events file --------------------------------------------------------
 
   // The server parses typed events and the file as one text, typed first.
@@ -335,7 +353,7 @@
   const api = {
     parseEvents, calendarCells, firstDayIndices, eventLabels,
     wrapEvent, eventLines, sheetLines, isoWeek, pyStrip, WEEKDAYS,
-    mergeEventsText, checkEventsFile, eventsFileSlot,
+    mergeEventsText, checkEventsFile, eventsFileSlot, sanitizeTitle, titleScale,
   };
   if (typeof globalThis === "object" && !globalThis.YGCPreview) {
     globalThis.YGCPreview = Object.freeze(api);
@@ -422,13 +440,30 @@
       });
       grid.replaceChildren(frag);
 
-      const title = titleInput.value.trim() || String(year);
-      $("sheet-title").textContent = title;
-      document.querySelectorAll("[data-title-sample]").forEach((n) => { n.textContent = title; });
       document.querySelectorAll("[data-year]").forEach((n) => { n.textContent = String(year); });
       titleInput.placeholder = String(year);
+      renderTitle();
 
       if (animate && !reducedMotion.matches) reflow();
+    }
+
+    // The title, cleaned as the server does, on the sheet and the style tiles;
+    // on the sheet it shrinks to fit inside the grid, as the PDF's title_size.
+    const sheetTitle = $("sheet-title");
+    const titleCtx = document.createElement("canvas").getContext("2d");
+    let titleFit = 1;
+    function renderTitle() {
+      const title = sanitizeTitle(titleInput.value) || String(currentYear());
+      sheetTitle.textContent = title;
+      document.querySelectorAll("[data-title-sample]").forEach((n) => { n.textContent = title; });
+      const face = getComputedStyle(sheetTitle);
+      titleCtx.font = face.fontWeight + " 100px " + face.fontFamily;
+      const nominalPx = parseFloat(face.fontSize) / titleFit; // the size before shrinking
+      const widthPx = titleCtx.measureText(title).width / 100 * nominalPx;
+      const inside = grid.clientWidth; // between the grid's outer lines
+      if (!(widthPx > 0 && inside > 0)) return;
+      titleFit = titleScale(widthPx, inside);
+      sheetTitle.style.setProperty("--title-fit", String(titleFit));
     }
 
     // The year-change motion: cells fade in along the ribbon.
@@ -442,9 +477,12 @@
       });
     }
 
-    let pending = 0;
+    let pending = 0, titlePending = 0;
     function renderSoon() { // at most once a frame while typing
       if (!pending) pending = requestAnimationFrame(() => { pending = 0; render(false); });
+    }
+    function renderTitleSoon() { // a title keystroke leaves the 403 cells alone
+      if (!titlePending) titlePending = requestAnimationFrame(() => { titlePending = 0; renderTitle(); });
     }
 
     function sync() {
@@ -511,7 +549,7 @@
     $("year-prev").addEventListener("click", () => stepYear(-1));
     $("year-next").addEventListener("click", () => stepYear(1));
     yearInput.addEventListener("change", () => render(true));
-    titleInput.addEventListener("input", renderSoon);
+    titleInput.addEventListener("input", renderTitleSoon);
     eventsInput.addEventListener("input", renderSoon);
     weeksInput.addEventListener("change", () => render(false));
     form.addEventListener("change", sync);

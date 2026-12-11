@@ -332,6 +332,36 @@ def test_file_slot_ignores_reads_finished_after_a_clear_or_a_newer_file():
         [False, ""], [False, True], [False, ""], [True, "newest"], [None, ""]]
 
 
+# --- the sheet title ------------------------------------------------------------
+
+TITLE_SAMPLES = [
+    "",
+    "  Family 2027  ",
+    "Plans\tfor\n2027",
+    "Our   year",
+    "A B",          # NBSP is not printable: removed, not a space
+    "A　B C",   # ideographic space and line separator: removed
+    "Zero​width­soft",
+    "Nul\x00and\x7fDEL\x1fUS",
+    "   lead and trail   ",
+    "Семья 😀 2027",
+    "   ",
+]
+
+
+@pytest.mark.parametrize("raw", TITLE_SAMPLES)
+def test_title_is_cleaned_as_the_server_does(raw):
+    from web import app as web_app
+    assert call("sanitizeTitle", raw) == web_app.sanitize_title(raw)
+
+
+@pytest.mark.parametrize("text_width, inside", [(10, 20), (20, 20), (40, 20), (33.3, 10)])
+def test_title_scale_shrinks_only_a_title_wider_than_the_grid(text_width, inside):
+    # calendar_core.title_size: the cap-height size, times inside / width if wider.
+    assert call("titleScale", text_width, inside) == pytest.approx(
+        min(1.0, inside / text_width))
+
+
 # --- constants shared with Python -----------------------------------------------
 
 
