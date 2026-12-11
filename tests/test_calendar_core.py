@@ -684,11 +684,9 @@ def test_font_covers_reads_the_ttf_glyph_map(ttf_fonts):
 
 @pytest.fixture
 def stub_coverage(monkeypatch):
-    """font_covers backed by a face -> covered characters table."""
+    """Font coverage backed by a face -> covered characters table."""
     table: dict[str, str] = {}
-    monkeypatch.setattr(calendar_core, "font_covers",
-                        lambda face, chars: all(ch.isspace() or ch in table[face]
-                                                for ch in chars))
+    monkeypatch.setattr(calendar_core, "_coverage", lambda face: frozenset(table[face]))
     return table
 
 
@@ -709,9 +707,9 @@ def test_pick_face_ties_go_to_the_preferred_face(stub_coverage):
 
 
 def test_pick_face_without_fallbacks_checks_nothing(monkeypatch):
-    def boom(face, chars):
+    def boom(face):
         raise AssertionError("coverage looked up")
-    monkeypatch.setattr(calendar_core, "font_covers", boom)
+    monkeypatch.setattr(calendar_core, "_coverage", boom)
     assert calendar_core.pick_face("ć", "F") == "F"
 
 
