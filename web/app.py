@@ -685,6 +685,7 @@ TEMPLATES_DIR = Path(__file__).parent / "templates"
 INDEX_TEMPLATE_PATH = TEMPLATES_DIR / "index.html"
 # Loaded once, when the module is imported at startup.
 INDEX_TEMPLATE = string.Template(INDEX_TEMPLATE_PATH.read_text(encoding="utf-8"))
+INDEX_TEMPLATE_MTIME = INDEX_TEMPLATE_PATH.stat().st_mtime
 
 FONT_NOTICE = (
     '<div class="font-notice">💡 For best results and Unicode support, download '
@@ -1020,9 +1021,7 @@ def sitemap_lastmod(build_date: str | None, template_mtime: float) -> str:
 @app.api_route("/sitemap.xml", methods=["GET", "HEAD"], response_class=Response)
 async def sitemap():
     """Serve sitemap.xml for SEO."""
-    lastmod = sitemap_lastmod(
-        os.getenv("APP_BUILD_DATE"), INDEX_TEMPLATE_PATH.stat().st_mtime
-    )
+    lastmod = sitemap_lastmod(os.getenv("APP_BUILD_DATE"), INDEX_TEMPLATE_MTIME)
     content = f"""<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>

@@ -374,6 +374,14 @@ def test_sitemap_falls_back_to_template_mtime(client, monkeypatch):
     assert f"<lastmod>{expected}</lastmod>" in client.get("/sitemap.xml").text
 
 
+def test_sitemap_does_not_stat_the_template_per_request(client, monkeypatch, tmp_path):
+    monkeypatch.delenv("APP_BUILD_DATE", raising=False)
+    monkeypatch.setattr(web_app, "INDEX_TEMPLATE_PATH", tmp_path / "gone.html")
+    response = client.get("/sitemap.xml")
+    assert response.status_code == 200
+    assert "<lastmod>" in response.text
+
+
 # --- static caching -------------------------------------------------------------
 
 
