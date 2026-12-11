@@ -277,7 +277,8 @@ Custom fonts work differently in the CLI and on the web:
 10jul-24jul  Vacation
 10-24jul  Same range, short form
 ```
-- Format: `DDMMM<spaces>Event description`, or a range `DDMMM-DDMMM` / `DD-DDMMM`
+- Format: `DDMMM<spaces>Event description`, or a range `DDMMM-DDMMM` / `DD-DDMMM`;
+  `MMMDD` (`jan05`) also works for any full date
 - Ranges that run backwards or across New Year are skipped
 - Only the first 1000 event lines and 10 events per day are kept
 - Month names are case-insensitive
