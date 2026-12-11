@@ -43,9 +43,14 @@ COPY --from=fonts /app/fonts/*.ttf /app/fonts/
 RUN useradd --create-home --uid 1000 appuser
 USER appuser
 
+# Sitemap <lastmod>; deploy-do.sh passes `date -u +%F`. Blank or invalid
+# values fall back to the template file's modification date.
+ARG APP_BUILD_DATE=""
+
 # FORWARDED_ALLOW_IPS="*" is acceptable ONLY because port 8080 must never be
 # published publicly and the reverse proxy in front sets X-Forwarded-For.
 ENV PATH="/app/.venv/bin:$PATH" \
+    APP_BUILD_DATE="${APP_BUILD_DATE}" \
     PYTHONUNBUFFERED=1 \
     FORWARDED_ALLOW_IPS="*"
 

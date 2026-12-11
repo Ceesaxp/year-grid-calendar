@@ -44,11 +44,16 @@ COPY --from=fonts /app/fonts/*.ttf /app/fonts/
 RUN adduser -D -u 1000 appuser
 USER appuser
 
+# Sitemap <lastmod>; deploy-do.sh passes `date -u +%F`. Blank or invalid
+# values fall back to the template file's modification date.
+ARG APP_BUILD_DATE=""
+
 # FORWARDED_ALLOW_IPS: uvicorn trusts X-Forwarded-For from any peer ("*").
 # Acceptable ONLY because port 8080 is never published publicly (compose binds
 # 127.0.0.1; DO exposes it only via its load balancer) and the proxy in front
 # sets X-Forwarded-For itself. Override with the proxy's address/CIDR if known.
 ENV PATH="/app/.venv/bin:$PATH" \
+    APP_BUILD_DATE="${APP_BUILD_DATE}" \
     PYTHONUNBUFFERED=1 \
     FORWARDED_ALLOW_IPS="*"
 

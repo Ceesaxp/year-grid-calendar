@@ -339,3 +339,36 @@ def test_head_returns_get_status_and_headers_without_a_body(client, path):
     assert head.headers["content-type"] == get.headers["content-type"]
     assert head.headers["content-length"] == get.headers["content-length"]
     assert_security_headers(head)
+
+
+# --- sitemap lastmod ------------------------------------------------------------
+
+# 2026-03-04 23:30 UTC, which is already 2026-03-05 in UTC+1.
+MTIME = 1772667000.0
+
+
+def test_lastmod_is_the_utc_date_of_the_template_mtime_without_build_date():
+    assert web_app.sitemap_lastmod(None, MTIME) == "2026-03-04"
+
+
+def test_lastmod_prefers_a_valid_build_date():
+    assert web_app.sitemap_lastmod("2026-12-11", MTIME) == "2026-12-11"
+
+
+@pytest.mark.parametrize("bad", ["", "  ", "20261211", "2026-13-01", "2026-02-30",
+                                 "2026-1-01", "2026-12-11\n", "<x>", "2026-12-11T00:00"])
+def test_lastmod_ignores_an_invalid_build_date(bad):
+    assert web_app.sitemap_lastmod(bad, MTIME) == "2026-03-04"
+
+
+def test_sitemap_uses_build_date_from_environment(client, monkeypatch):
+    monkeypatch.setenv("APP_BUILD_DATE", "2031-05-06")
+    assert "<lastmod>2031-05-06</lastmod>" in client.get("/sitemap.xml").text
+
+
+def test_sitemap_falls_back_to_template_mtime(client, monkeypatch):
+    import datetime as dt
+    monkeypatch.delenv("APP_BUILD_DATE", raising=False)
+    mtime = web_app.INDEX_TEMPLATE_PATH.stat().st_mtime
+    expected = dt.datetime.fromtimestamp(mtime, dt.timezone.utc).date().isoformat()
+    assert f"<lastmod>{expected}</lastmod>" in client.get("/sitemap.xml").text

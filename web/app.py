@@ -6,12 +6,14 @@ import json
 import logging
 import math
 import os
+import re
 import string
 import sys
 import time
 from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import anyio
@@ -862,14 +864,31 @@ Sitemap: {BASE_URL}/sitemap.xml
 """
 
 
+BUILD_DATE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def sitemap_lastmod(build_date: str | None, template_mtime: float) -> str:
+    """The page's last change: build_date if it is a valid YYYY-MM-DD date,
+    else the UTC date of the template file's modification time."""
+    if build_date and BUILD_DATE_PATTERN.fullmatch(build_date):
+        try:
+            return date.fromisoformat(build_date).isoformat()
+        except ValueError:
+            pass
+    return datetime.fromtimestamp(template_mtime, timezone.utc).date().isoformat()
+
+
 @app.api_route("/sitemap.xml", methods=["GET", "HEAD"], response_class=Response)
 async def sitemap():
     """Serve sitemap.xml for SEO."""
+    lastmod = sitemap_lastmod(
+        os.getenv("APP_BUILD_DATE"), INDEX_TEMPLATE_PATH.stat().st_mtime
+    )
     content = f"""<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>{BASE_URL}/</loc>
-    <lastmod>2026-01-08</lastmod>
+    <loc>{html.escape(BASE_URL)}/</loc>
+    <lastmod>{lastmod}</lastmod>
     <changefreq>monthly</changefreq>
     <priority>1.0</priority>
   </url>
