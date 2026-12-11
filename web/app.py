@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
+from typing import Iterable
 
 import anyio
 import anyio.to_thread
@@ -51,7 +52,7 @@ from calendar_core import (
     setup_style,
     with_font_overrides,
 )
-from styles import DEFAULT_STYLE, STYLES
+from styles import DEFAULT_STYLE, STYLES, PrintStyle
 
 
 def log_startup_banner() -> None:
@@ -617,20 +618,43 @@ def validate_events_text(text: str) -> None:
 STYLE_DEFAULT_OPTION = '<option value="" selected>Style default</option>'
 
 
-def generate_style_options(selected: str = DEFAULT_STYLE) -> str:
-    """HTML options for the print style select: label and a one-line description."""
+def generate_style_tiles(
+    sample: str,
+    styles: Iterable[PrintStyle] = STYLES.values(),
+    selected: str = DEFAULT_STYLE,
+) -> str:
+    """HTML radio tiles for the print styles: a title sample (the preview
+    script keeps it in step with the Title field), the label and a one-line
+    description."""
+    sample_html = html.escape(sample)
     return "\n".join(
-        f'<option value="{html.escape(s.key)}"{" selected" if s.key == selected else ""}>'
-        f"{html.escape(s.label)}: {html.escape(s.description)}</option>"
-        for s in STYLES.values()
+        f'<label class="style-option" data-key="{html.escape(s.key)}">\n'
+        f'  <input type="radio" name="style" value="{html.escape(s.key)}"'
+        f'{" checked" if s.key == selected else ""}>\n'
+        f'  <span class="style-sample" data-title-sample>{sample_html}</span>\n'
+        f'  <span class="style-name">{html.escape(s.label)}</span>\n'
+        f'  <span class="style-note">{html.escape(s.description)}</span>\n'
+        f"</label>"
+        for s in styles
     )
 
 
-def generate_paper_options(selected: str = "A1") -> str:
-    """HTML options for the paper size select."""
+def generate_paper_choices(selected: str = "A1") -> str:
+    """HTML radio buttons for the paper sizes."""
     return "\n".join(
-        f'<option value="{html.escape(p)}"{" selected" if p == selected else ""}>{html.escape(p)}</option>'
+        f'<label><input type="radio" name="paper" value="{html.escape(p)}"'
+        f'{" checked" if p == selected else ""}><span>{html.escape(p)}</span></label>'
         for p in PAPER_SIZES
+    )
+
+
+def generate_faq_details(faq: tuple[tuple[str, str], ...]) -> str:
+    """HTML <details> for each question and answer; faq_page_ld builds the
+    FAQPage JSON-LD from the same pairs, so the two cannot drift."""
+    return "\n".join(
+        f"<details>\n  <summary>{html.escape(q)}</summary>\n"
+        f"  <p>{html.escape(a)}</p>\n</details>"
+        for q, a in faq
     )
 
 
@@ -670,8 +694,9 @@ INDEX_TEMPLATE_PATH = TEMPLATES_DIR / "index.html"
 INDEX_TEMPLATE = string.Template(INDEX_TEMPLATE_PATH.read_text(encoding="utf-8"))
 
 FONT_NOTICE = (
-    '<div class="font-notice">💡 For best results and Unicode support, download '
-    "fonts: <code>./fonts/download_fonts.sh</code></div>"
+    '<p class="font-notice">The bundled fonts are not installed, so the PDF falls '
+    "back to Helvetica. Run <code>./fonts/download_fonts.sh</code> for the styles "
+    "and Cyrillic.</p>"
 )
 
 
@@ -785,8 +810,9 @@ def render_home_page(year: int) -> str:
         },
         markup={
             "font_notice": FONT_NOTICE if len(BUNDLED_FONTS) == 0 else "",
-            "style_options": generate_style_options(),
-            "paper_options": generate_paper_options(),
+            "style_tiles": generate_style_tiles(str(year)),
+            "paper_choices": generate_paper_choices(),
+            "faq_details": generate_faq_details(FAQ),
             "regular_options": generate_font_options(),
             "bold_options": generate_bold_font_options(),
             "title_options": generate_bold_font_options(),

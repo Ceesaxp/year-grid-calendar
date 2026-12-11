@@ -275,4 +275,199 @@
   if (typeof globalThis === "object" && !globalThis.YGCPreview) {
     globalThis.YGCPreview = Object.freeze(api);
   }
+
+  if (typeof document === "object" && document.getElementById("grid")) initPage();
+
+  // --- the page: draw the sheet from the form ---------------------------------
+  function initPage() {
+    const $ = (id) => document.getElementById(id);
+    const form = $("calendarForm"), grid = $("grid"), sheet = $("sheet");
+    const yearInput = $("year"), titleInput = $("title"), eventsInput = $("events_text");
+    const weeksInput = $("week_numbers"), fileInput = $("events_file");
+    const PAPER = { A1: "A1, 841 × 594 mm.", A2: "A2, 594 × 420 mm.", A3: "A3, 420 × 297 mm." };
+    const MAX_FILE_BYTES = 1024 * 1024; // the server's MAX_FILE_SIZE
+    // Event text width in ems of the event size: (26 mm - 2 x 2 mm) / 8 pt.
+    const LINE_WIDTH_EM = (22 * 72 / 25.4) / 8;
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+    let fileText = "";
+
+    const minYear = +yearInput.min, maxYear = +yearInput.max;
+    const defaultYear = +yearInput.defaultValue;
+    function currentYear() {
+      const y = parseInt(yearInput.value, 10);
+      return Math.min(maxYear, Math.max(minYear, Number.isNaN(y) ? defaultYear : y));
+    }
+
+    // Text widths in ems of the sheet's regular face, measured on a canvas.
+    const ctx = document.createElement("canvas").getContext("2d");
+    let widths = new Map();
+    function measure(s) {
+      let w = widths.get(s);
+      if (w === undefined) {
+        w = ctx.measureText(s).width / 100;
+        widths.set(s, w);
+      }
+      return w;
+    }
+    function resetMeasure() {
+      ctx.font = "100px " + getComputedStyle(sheet).fontFamily;
+      widths = new Map();
+    }
+
+    const make = (tag, className, text) => {
+      const el = document.createElement(tag);
+      if (className) el.className = className;
+      if (text !== undefined) el.textContent = text;
+      return el;
+    };
+
+    function dayCell(c, el, firstInRow) {
+      const [y, m, d] = c.date;
+      const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+      if (dow === 0 || dow === 6) el.classList.add("weekend");
+      const line = make("div", "d");
+      line.append(make("span", "n", String(d).padStart(2, "0")), make("span", "w", WEEKDAYS[dow]));
+      el.append(line);
+      if (c.events.length) {
+        el.classList.add("has-event");
+        const ev = make("div", "ev");
+        const labels = eventLabels(c.events, firstInRow);
+        for (const [text, muted] of eventLines(labels, LINE_WIDTH_EM, measure, EVENT_MAX_LINES, c.hidden)) {
+          ev.append(make("div", muted ? "ln muted" : "ln", text));
+        }
+        el.append(ev);
+      }
+      if (weeksInput.checked && dow === 1) el.append(make("div", "wk", "W" + isoWeek(y, m, d)));
+    }
+
+    function render(animate) {
+      const year = currentYear();
+      // The server parses typed events and the file as one text, typed first.
+      const cells = calendarCells(year, parseEvents(eventsInput.value + "\n" + fileText, year));
+      const starts = new Set(firstDayIndices(cells));
+      const frag = document.createDocumentFragment();
+      cells.forEach((c, i) => {
+        const el = make("div", "cell " + c.type + (c.gray ? " next" : ""));
+        if (c.type === "month") {
+          el.classList.add("month-start");
+          el.append(make("span", "", c.value));
+        } else if (c.type === "year") {
+          el.classList.add("month-start");
+          el.append(make("span", "", c.value.slice(0, 2)), make("b", "", c.value.slice(2)));
+        } else if (c.type === "day") {
+          dayCell(c, el, starts.has(i));
+        }
+        frag.append(el);
+      });
+      grid.replaceChildren(frag);
+
+      const title = titleInput.value.trim() || String(year);
+      $("sheet-title").textContent = title;
+      document.querySelectorAll("[data-title-sample]").forEach((n) => { n.textContent = title; });
+      document.querySelectorAll("[data-year]").forEach((n) => { n.textContent = String(year); });
+      titleInput.placeholder = String(year);
+
+      if (animate && !reducedMotion.matches) reflow();
+    }
+
+    // The year-change motion: cells fade in along the ribbon.
+    function reflow() {
+      const kids = grid.children;
+      grid.classList.add("reflowing");
+      requestAnimationFrame(() => {
+        grid.classList.remove("reflowing");
+        for (let i = 0; i < kids.length; i++) kids[i].style.transitionDelay = (i * 1.2) + "ms";
+        setTimeout(() => { for (const k of kids) k.style.transitionDelay = ""; }, 900);
+      });
+    }
+
+    let pending = 0;
+    function renderSoon() { // at most once a frame while typing
+      if (!pending) pending = requestAnimationFrame(() => { pending = 0; render(false); });
+    }
+
+    function sync() {
+      const data = new FormData(form);
+      const style = data.get("style") || "clear";
+      if (sheet.dataset.style !== style) {
+        sheet.dataset.style = style;
+        resetMeasure();
+        render(false);
+      }
+      sheet.dataset.notes = data.get("notes") || "lines";
+      $("paper-caption").textContent = PAPER[data.get("paper")] || "";
+    }
+
+    // --- the events file: read in the browser, merged after the typed text ---
+    const fileStatus = $("file-status"), fileError = $("file-error");
+    function clearFile(message) {
+      fileInput.value = "";
+      fileText = "";
+      fileStatus.hidden = true;
+      $("file-name").textContent = "";
+      fileError.textContent = message || "";
+      render(false);
+    }
+    function readFile(file) {
+      if (file.size > MAX_FILE_BYTES) {
+        clearFile("That file is larger than 1 MB. Keep events files under 1 MB.");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          // fatal: refuse invalid UTF-8 as the server does; ignoreBOM: keep a
+          // BOM in the text, as the server's decode does.
+          fileText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(reader.result);
+        } catch (e) {
+          clearFile("That file is not UTF-8 text. Save it as UTF-8 and try again.");
+          return;
+        }
+        $("file-name").textContent = file.name;
+        fileStatus.hidden = false;
+        fileError.textContent = "";
+        render(false);
+      };
+      reader.onerror = () => clearFile("That file could not be read.");
+      reader.readAsArrayBuffer(file);
+    }
+
+    function stepYear(delta) {
+      yearInput.value = String(Math.min(maxYear, Math.max(minYear, currentYear() + delta)));
+      yearInput.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+
+    $("year-prev").addEventListener("click", () => stepYear(-1));
+    $("year-next").addEventListener("click", () => stepYear(1));
+    yearInput.addEventListener("change", () => render(true));
+    titleInput.addEventListener("input", renderSoon);
+    eventsInput.addEventListener("input", renderSoon);
+    weeksInput.addEventListener("change", () => render(false));
+    form.addEventListener("change", sync);
+    $("events-upload").addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", () => {
+      if (fileInput.files.length) readFile(fileInput.files[0]);
+      else clearFile();
+    });
+    $("file-remove").addEventListener("click", () => {
+      clearFile();
+      $("events-upload").focus();
+    });
+    $("zoom").addEventListener("click", (e) => {
+      const on = sheet.classList.toggle("zoomed");
+      e.currentTarget.setAttribute("aria-pressed", String(on));
+      e.currentTarget.textContent = on ? "Fit to width" : "Zoom in";
+    });
+    // Widths change once the web fonts arrive.
+    if (document.fonts) {
+      document.fonts.addEventListener("loadingdone", () => { resetMeasure(); render(false); });
+      document.fonts.ready.then(() => { resetMeasure(); render(false); });
+    }
+
+    sheet.dataset.style = new FormData(form).get("style") || "clear";
+    resetMeasure();
+    sync();
+    if (fileInput.files.length) readFile(fileInput.files[0]); // kept by a reload
+    render(false);
+  }
 })();

@@ -1,11 +1,11 @@
 {
     "name": "Year Grid Calendar Generator",
     "short_name": "Calendar",
-    "description": "Generate beautiful A1-sized yearly calendar PDFs with customizable fonts and events",
+    "description": "Print the whole year on one sheet: a free A1, A2 or A3 PDF with your own events",
     "start_url": "/",
     "display": "standalone",
-    "background_color": "#667eea",
-    "theme_color": "#667eea",
+    "background_color": "#E3E4E0",
+    "theme_color": "#E3E4E0",
     "orientation": "portrait",
     "icons": [
         {
