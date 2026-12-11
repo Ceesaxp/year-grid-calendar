@@ -545,7 +545,6 @@ def test_an_extra_ttf_lacking_coverage_is_not_offered(font_dir):
 def test_standard_pdf_fonts_are_never_offered():
     assert web_app.offered_fonts(["Helvetica", "Helvetica-Bold", "Times-Bold", "Courier"]) == []
     assert not {"Helvetica", "Helvetica-Bold", "Times-Roman", "Courier"} & set(web_app.ALL_FONTS)
-    assert web_app.ALLOWED_FONTS == set(web_app.ALL_FONTS)
 
 
 def test_home_page_does_not_offer_helvetica(client):

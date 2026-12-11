@@ -3,12 +3,6 @@
 /* ---------- Faces: WOFF2 subsets built by web/build_webfonts.py ---------- */
 @font-face { font-family: "PT Sans"; src: url("/static/fonts/PT_Sans-Web-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "PT Sans"; src: url("/static/fonts/PT_Sans-Web-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
-@font-face { font-family: "Plex Condensed"; src: url("/static/fonts/IBMPlexSansCondensed-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
-@font-face { font-family: "Plex Condensed"; src: url("/static/fonts/IBMPlexSansCondensed-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
-@font-face { font-family: "Plex Sans"; src: url("/static/fonts/IBMPlexSans-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
-@font-face { font-family: "Plex Sans"; src: url("/static/fonts/IBMPlexSans-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
-@font-face { font-family: "Source Serif"; src: url("/static/fonts/SourceSerif4-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
-@font-face { font-family: "Source Serif"; src: url("/static/fonts/SourceSerif4-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
 @font-face { font-family: "Noto Sans"; src: url("/static/fonts/NotoSans-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Noto Sans"; src: url("/static/fonts/NotoSans-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
 @font-face { font-family: "Prata"; src: url("/static/fonts/Prata-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }

@@ -144,7 +144,6 @@ MAX_FILE_SIZE = 1024 * 1024  # 1MB
 # Whole-request cap: the events file plus room for the other form fields and
 # multipart framing. Enforced before Starlette parses or spools the body.
 MAX_REQUEST_BYTES = env_int("MAX_REQUEST_BYTES", MAX_FILE_SIZE + 64 * 1024)
-ALLOWED_FONTS = set(ALL_FONTS)  # the offered fonts (validate_font checks ALL_FONTS)
 MIN_YEAR = 1900
 MAX_YEAR = 2200
 # From this month on, the form offers next year's calendar.
