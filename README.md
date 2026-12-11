@@ -80,6 +80,7 @@ Options:
   -p, --paper PAPER            Paper size, landscape: A1, A2, A3 (default: A1)
       --notes MODE             Note marks in day cells: lines, dots, none (default: lines)
       --week-numbers           Show ISO week numbers ("W12") on Mondays
+      --credit TEXT            Small grey credit line under the grid's bottom-right corner (default: none)
   -r, --font FONTNAME          Override the style's regular font
   -b, --bold-font FONTNAME     Override the style's bold font
   -T, --title-font FONTNAME    Override the style's title font
@@ -221,7 +222,8 @@ The calendar generator is also available as a web service with a beautiful UI.
 
 - **Interactive Form**: Easy-to-use web interface
 - **Real-time Generation**: Generate calendars on-demand
-- **Events**: Type events into the form, upload an events file, or both
+- **Events**: Type events into the form, upload an events file, or both; an uploaded file replaces the untouched example events
+- **Credit line**: Each PDF carries a small `© <year> <host>` line under the grid, with the host taken from `BASE_URL`
 - **Instant Download**: PDF downloads immediately after generation
 - **Mobile Friendly**: Responsive design works on all devices
 
