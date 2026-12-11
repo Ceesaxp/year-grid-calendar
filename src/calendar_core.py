@@ -588,23 +588,33 @@ def event_lines(
     before layout) is not 0, the last line becomes a muted "+N more", N
     counting the labels not shown plus hidden.
     """
+    return [(line, muted) for line, muted, _face in
+            event_runs(labels, font, size, max_width, max_lines, hidden)]
+
+
+def event_runs(
+    labels: list[tuple[str, bool]], font: str, size: float, max_width: float,
+    max_lines: int = EVENT_MAX_LINES, hidden: int = 0,
+) -> list[tuple[str, bool, str]]:
+    """event_lines, with the face each line is measured and drawn in:
+    (line, muted, face)."""
     lines, shown = _fill_lines(labels, font, size, max_width, max_lines)
     if shown == len(labels) and not hidden:
         return lines
     lines, shown = _fill_lines(labels, font, size, max_width, max_lines - 1)
-    return lines + [(f"+{len(labels) - shown + hidden} more", True)]
+    return lines + [(f"+{len(labels) - shown + hidden} more", True, font)]
 
 
 def _fill_lines(labels, font, size, max_width, max_lines):
     """Greedy layout of labels into max_lines; returns (lines, labels shown)."""
-    lines: list[tuple[str, bool]] = []
+    lines: list[tuple[str, bool, str]] = []
     shown = 0
     for text, muted in labels:
         left = max_lines - len(lines)
         if left <= 0:
             break
         wrapped = wrap_event(text, font, size, max_width, left)
-        lines += [(line, muted) for line in wrapped]
+        lines += [(line, muted, font) for line in wrapped]
         shown += bool(wrapped)
     return lines, shown
 
@@ -776,14 +786,17 @@ def _draw_day(c, x, y, value, date_obj, is_gray, day_events: list[DayEvent],
         c.setFillColor(WEEKEND_RED if not is_gray else DIMMED_RED)
         c.rect(x, y + CELL_HEIGHT - EVENT_BAR, CELL_WIDTH, EVENT_BAR, stroke=0, fill=1)
         labels = event_labels(day_events, first_in_row)
-        lines = event_lines(labels, fonts.regular, EVENT_SIZE, CELL_WIDTH - 2 * PADDING,
-                            hidden=hidden)
+        lines = event_runs(labels, fonts.regular, EVENT_SIZE, CELL_WIDTH - 2 * PADDING,
+                           hidden=hidden)
         text_color = GRAY_50 if is_gray else TEXT
         muted_color = LIGHT_GREY if is_gray else GRAPHITE
-        c.setFont(fonts.regular, EVENT_SIZE)
         line_y = baseline - DAY_SIZE * 0.35 - EVENT_LEADING
-        for line, muted in lines:
+        current_face = None
+        for line, muted, face in lines:
             c.setFillColor(muted_color if muted else text_color)
+            if face != current_face:
+                c.setFont(face, EVENT_SIZE)
+                current_face = face
             c.drawString(x + PADDING, line_y, line)
             free_top = line_y - 0.3 * EVENT_SIZE
             line_y -= EVENT_LEADING
