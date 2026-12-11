@@ -447,6 +447,17 @@ def css_rules(selector_pattern):
             if re.search(selector_pattern, selectors)]
 
 
+def test_empty_alert_regions_stay_in_the_accessibility_tree(page):
+    assert re.findall(r'<p class="([a-z-]+)" id="\1" role="alert"></p>', page) == [
+        "file-error", "form-error"]
+    for name in ("file-error", "form-error"):
+        for body in css_rules(rf"\.{name}\b"):
+            assert "display: none" not in body and "visibility: hidden" not in body
+        (empty,) = css_rules(rf"\.{name}:empty")
+        assert "clip: rect(0 0 0 0)" in empty and "position: absolute" in empty
+        assert "padding: 0" in empty and "border: 0" in empty
+
+
 def test_zoom_button_keeps_one_label_and_shows_its_state_by_style(page):
     assert re.search(r'<button type="button" class="text-button" id="zoom" '
                      r'aria-pressed="false">Zoom in</button>', page)
