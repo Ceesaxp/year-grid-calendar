@@ -52,7 +52,15 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Year Grid Calendar Generator", lifespan=lifespan)
+# No /docs, /redoc or /openapi.json: they are not needed publicly and their
+# CDN/inline scripts would be blocked by the Content-Security-Policy anyway.
+app = FastAPI(
+    title="Year Grid Calendar Generator",
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 
 # Mount static files
 STATIC_DIR = Path(__file__).parent / "static"
@@ -109,6 +117,11 @@ MAX_YEAR = 2200
 # this caps how many run at once so a burst cannot exhaust the CPU/threadpool.
 MAX_CONCURRENT_RENDERS = env_int("MAX_CONCURRENT_RENDERS", 2)
 RENDER_LIMITER = anyio.CapacityLimiter(MAX_CONCURRENT_RENDERS)
+# Requests allowed to wait for a render slot; beyond this the server says 503.
+MAX_QUEUED_RENDERS = env_int("MAX_QUEUED_RENDERS", 8)
+# Requests rendering or waiting to render. Only touched on the event loop
+# thread, with no await between check and update, so no lock is needed.
+renders_pending = 0
 
 # Rate limiting
 RATE_LIMIT_REQUESTS = env_int("RATE_LIMIT_REQUESTS", 10)  # Max requests
@@ -206,7 +219,13 @@ class RateLimitMiddleware:
 
 
 class _BodyTooLarge(Exception):
-    """Raised from the wrapped receive() once the request body exceeds the cap."""
+    """Raised from the wrapped receive() once the request body exceeds the cap.
+
+    It rarely reaches MaxBodySizeMiddleware unchanged: FastAPI's routing catches
+    any exception raised while parsing the body and re-raises it as
+    HTTPException(400). That 400 response is dropped by guarded_send, because
+    the 413 has already been sent by then.
+    """
 
 
 class MaxBodySizeMiddleware:
@@ -247,6 +266,10 @@ class MaxBodySizeMiddleware:
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
                 if received > self.max_bytes:
+                    # Current endpoints read the whole body before responding,
+                    # so the response has not started yet here. A future
+                    # streaming endpoint could already have started it; then a
+                    # 413 is impossible and we can only abort the request.
                     if not response_started:
                         rejected = True
                         await self._reply_too_large(scope, receive, send)
@@ -270,16 +293,21 @@ class MaxBodySizeMiddleware:
                 raise
 
     async def _reply_too_large(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # "Connection: close" makes the server drop the connection after the
+        # 413 instead of reading (and discarding) the rest of an endless body.
         await self._reply(
             scope, receive, send, 413,
             f"Request too large (max {self.max_bytes // 1024} KB)",
+            headers={"Connection": "close"},
         )
 
     @staticmethod
     async def _reply(
-        scope: Scope, receive: Receive, send: Send, status: int, detail: str
+        scope: Scope, receive: Receive, send: Send, status: int, detail: str,
+        headers: dict[str, str] | None = None,
     ) -> None:
-        await JSONResponse({"detail": detail}, status_code=status)(scope, receive, send)
+        response = JSONResponse({"detail": detail}, status_code=status, headers=headers)
+        await response(scope, receive, send)
 
 
 SECURITY_HEADERS = {
@@ -420,7 +448,7 @@ def validate_font(font_name: str, font_type: str = "font") -> str:
     if font_name not in ALL_FONTS:
         raise HTTPException(
             status_code=400,
-            detail=f"Font '{font_name}' not available. Choose from allowed fonts.",
+            detail=f"Unknown {font_type}; choose one of the listed fonts.",
         )
 
     return font_name
@@ -820,15 +848,9 @@ async def generate_calendar(
         year, font, bold_font, title_font, len(events), len(calendar_title),
     )
 
-    try:
-        pdf = await anyio.to_thread.run_sync(
-            render_calendar_pdf, year, calendar_title, events,
-            font, bold_font, title_font,
-            limiter=RENDER_LIMITER,
-        )
-    except Exception as e:
-        logger.error("Error generating calendar: %s", type(e).__name__)
-        raise HTTPException(status_code=500, detail="Failed to generate calendar PDF")
+    pdf = await render_with_queue_limit(
+        year, calendar_title, events, font, bold_font, title_font
+    )
 
     logger.info("Generated calendar PDF: year=%d bytes=%d", year, len(pdf))
     return Response(
@@ -855,6 +877,37 @@ async def read_events(events_file: UploadFile, year: int) -> dict[tuple[int, int
     except Exception as e:
         logger.error("Error processing events file: %s", type(e).__name__)
         raise HTTPException(status_code=400, detail="Failed to process events file")
+
+
+async def render_with_queue_limit(
+    year: int,
+    title: str,
+    events: dict[tuple[int, int], str],
+    font: str,
+    bold_font: str,
+    title_font: str,
+) -> bytes:
+    """Render in a worker thread, refusing with 503 when the render queue is full."""
+    global renders_pending
+    if renders_pending >= MAX_CONCURRENT_RENDERS + MAX_QUEUED_RENDERS:
+        logger.warning("Render queue full: pending=%d", renders_pending)
+        raise HTTPException(
+            status_code=503,
+            detail="Server busy, please retry shortly",
+            headers={"Retry-After": "5"},
+        )
+    renders_pending += 1
+    try:
+        return await anyio.to_thread.run_sync(
+            render_calendar_pdf, year, title, events,
+            font, bold_font, title_font,
+            limiter=RENDER_LIMITER,
+        )
+    except Exception as e:
+        logger.error("Error generating calendar: %s", type(e).__name__)
+        raise HTTPException(status_code=500, detail="Failed to generate calendar PDF")
+    finally:
+        renders_pending -= 1
 
 
 def render_calendar_pdf(

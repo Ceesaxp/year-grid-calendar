@@ -166,3 +166,10 @@ def test_should_set_hsts_over_https():
     assert response.headers["strict-transport-security"] == (
         "max-age=31536000; includeSubDomains"
     )
+
+
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+def test_should_not_expose_api_docs(client, path):
+    response = client.get(path)
+    assert response.status_code == 404
+    assert_security_headers(response)

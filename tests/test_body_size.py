@@ -47,12 +47,18 @@ def status_of(sent):
     return next(m["status"] for m in sent if m["type"] == "http.response.start")
 
 
+def headers_of(sent):
+    start = next(m for m in sent if m["type"] == "http.response.start")
+    return {k.decode(): v.decode() for k, v in start["headers"]}
+
+
 def test_should_reject_declared_content_length_over_cap_without_calling_app():
     downstream = Recorder()
     sent = run(web_app.MaxBodySizeMiddleware(downstream, max_bytes=10), [b"x"],
                headers=[("content-length", "11")])
     assert status_of(sent) == 413
     assert downstream.called is False
+    assert headers_of(sent).get("connection") == "close"
 
 
 def test_should_pass_body_within_cap():
@@ -69,6 +75,7 @@ def test_should_reject_streamed_body_once_cap_exceeded():
                [b"aaaa", b"bbbb", b"cccc", b"dddd"])
     starts = [m for m in sent if m["type"] == "http.response.start"]
     assert [m["status"] for m in starts] == [413]
+    assert headers_of(sent).get("connection") == "close"
     assert downstream.received == b"aaaabbbb"  # never handed bytes past the cap
 
 

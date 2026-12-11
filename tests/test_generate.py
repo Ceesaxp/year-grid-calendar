@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 
+import anyio
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -143,8 +144,59 @@ def test_should_cap_parallel_renders(monkeypatch):
     assert state["max"] == 2
 
 
-def test_should_default_render_concurrency_to_two():
-    assert web_app.MAX_CONCURRENT_RENDERS == 2
+def test_should_fall_back_to_default_when_setting_unset(monkeypatch):
+    monkeypatch.delenv("MAX_CONCURRENT_RENDERS", raising=False)
+    assert web_app.env_int("MAX_CONCURRENT_RENDERS", 2) == 2
+
+
+def test_should_answer_503_when_render_queue_is_full(monkeypatch):
+    monkeypatch.setattr(web_app, "RENDER_LIMITER", anyio.CapacityLimiter(1))
+    monkeypatch.setattr(web_app, "MAX_CONCURRENT_RENDERS", 1)
+    monkeypatch.setattr(web_app, "MAX_QUEUED_RENDERS", 2)
+    monkeypatch.setattr(web_app, "renders_pending", 0)
+
+    def slow_render(output, year, title, events, fonts):
+        time.sleep(0.3)
+        output.write(b"%PDF-fake")
+
+    monkeypatch.setattr(web_app, "create_calendar_pdf", slow_render)
+
+    async def burst():
+        transport = httpx.ASGITransport(app=web_app.app)
+        async with httpx.AsyncClient(transport=transport,
+                                     base_url="http://testserver") as ac:
+            return await asyncio.gather(
+                *(ac.post("/generate", data=FORM) for _ in range(5))
+            )
+
+    responses = asyncio.run(burst())
+    statuses = sorted(r.status_code for r in responses)
+    assert statuses == [200, 200, 200, 503, 503]  # 1 rendering + 2 queued
+    busy = next(r for r in responses if r.status_code == 503)
+    assert busy.headers["retry-after"] == "5"
+    assert busy.json()["detail"] == "Server busy, please retry shortly"
+    assert_security_headers(busy)
+    assert web_app.renders_pending == 0  # counter released on every path
+
+
+def test_should_release_render_slot_when_render_fails(client, monkeypatch):
+    monkeypatch.setattr(web_app, "renders_pending", 0)
+
+    def failing_render(output, year, title, events, fonts):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(web_app, "create_calendar_pdf", failing_render)
+    assert client.post("/generate", data=FORM).status_code == 500
+    assert web_app.renders_pending == 0
+
+
+def test_should_not_echo_submitted_font_name(client):
+    response = client.post("/generate", data={**FORM, "font": "EVIL<b>FONT-ZZQ"})
+    assert response.status_code == 400
+    assert "ZZQ" not in response.text
+    assert response.json()["detail"] == (
+        "Unknown regular font; choose one of the listed fonts."
+    )
 
 
 def test_should_not_log_title_or_event_contents(client, caplog):

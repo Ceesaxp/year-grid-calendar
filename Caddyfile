@@ -4,7 +4,7 @@
 year-grid.your-domain.com {
     # Cap request bodies (uploads) at the proxy
     request_body {
-        max_size 2MB
+        max_size 1100KB
     }
 
     # Reverse proxy to the calendar web service (container listens on 8080).

@@ -54,6 +54,11 @@ This application generates PDF calendars based on user input. While the function
   (health checks and other requests stay responsive)
 - At most `MAX_CONCURRENT_RENDERS` (default 2) renders run at once; further
   requests wait for a free slot
+- At most `MAX_QUEUED_RENDERS` (default 8) requests may wait. Beyond that
+  (more than `MAX_CONCURRENT_RENDERS + MAX_QUEUED_RENDERS` rendering or
+  waiting) the server answers `503 Service Unavailable` with `Retry-After: 5`
+  and the detail "Server busy, please retry shortly", so a burst cannot pile
+  up unbounded waiting requests in memory
 
 **Why:**
 - Prevents abuse/DoS
@@ -66,7 +71,11 @@ This application generates PDF calendars based on user input. While the function
 - ✅ Request size cap enforced before the body is parsed:
   `MAX_REQUEST_BYTES` (default 1 MB + 64 KB). A larger `Content-Length` is
   refused with `413` before the app runs; bodies without a length (chunked)
-  are counted as they stream in and refused with `413` once over the cap
+  are counted as they stream in and refused with `413` once over the cap.
+  Every `413` carries `Connection: close`, so the server drops the connection
+  instead of reading and discarding the rest of an endless body
+- ✅ The Caddy reverse proxy also caps request bodies at 1100 KB, in line
+  with `MAX_REQUEST_BYTES` (defence in depth)
 - ✅ Events file size limit (1 MB), checked again after parsing (`400`)
 - ✅ Extension validation (.txt only)
 - ✅ UTF-8 encoding validation (`400` otherwise)
@@ -110,6 +119,10 @@ Strict-Transport-Security: max-age=31536000; includeSubDomains
   deprecated and could itself be abused; CSP replaces it
 - Deny camera, microphone and geolocation access
 - Control referrer information
+
+**API docs disabled:** FastAPI's `/docs`, `/redoc` and `/openapi.json` are
+turned off (they return `404`). They are not needed publicly, and their CDN
+and inline scripts would be blocked by this Content-Security-Policy.
 
 **Limitation:** a truly unhandled exception is answered by Starlette's
 outermost error handler, outside this middleware, so that bare `500` carries
