@@ -36,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from calendar_core import (
     PAPER_SIZES,
+    Events,
     RenderOptions,
     create_calendar_pdf,
     parse_events_text,
@@ -926,7 +927,7 @@ async def generate_calendar(
     # Set title to year if not provided
     calendar_title = title if title else str(year)
 
-    events: dict[tuple[int, int], str] = {}
+    events: Events = {}
     if events_file and events_file.filename:
         events = await read_events(events_file, year)
 
@@ -951,7 +952,7 @@ async def generate_calendar(
     )
 
 
-async def read_events(events_file: UploadFile, year: int) -> dict[tuple[int, int], str]:
+async def read_events(events_file: UploadFile, year: int) -> Events:
     """Read, size-check and decode an uploaded events file in memory, then parse it."""
     content = await events_file.read(MAX_FILE_SIZE + 1)
     if len(content) > MAX_FILE_SIZE:
@@ -973,7 +974,7 @@ async def read_events(events_file: UploadFile, year: int) -> dict[tuple[int, int
 async def render_with_queue_limit(
     year: int,
     title: str,
-    events: dict[tuple[int, int], str],
+    events: Events,
     style: str,
     paper: str,
     overrides: "FontOverrides",
@@ -1003,7 +1004,7 @@ async def render_with_queue_limit(
 def render_calendar_pdf(
     year: int,
     title: str,
-    events: dict[tuple[int, int], str],
+    events: Events,
     style: str,
     paper: str,
     overrides: "FontOverrides",

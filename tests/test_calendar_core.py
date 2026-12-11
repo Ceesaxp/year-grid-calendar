@@ -18,6 +18,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 import calendar_core
 from calendar_core import (
     DEFAULT_FONTS,
+    DayEvent,
     FontSet,
     RenderOptions,
     create_calendar_pdf,
@@ -35,17 +36,17 @@ from calendar_core import (
 
 def test_should_parse_events_text_into_month_day_dict():
     text = "01jan  New Year\n# comment\n\n15MAR Ides\n"
-    assert parse_events_text(text, 2026) == {(1, 1): "New Year", (3, 15): "Ides"}
+    assert parse_events_text(text, 2026) == {(1, 1): [DayEvent("New Year")], (3, 15): [DayEvent("Ides")]}
 
 
 def test_should_cap_event_text_at_max_event_length():
     events = parse_events_text("01jan " + "z" * 5000, 2026)
     assert calendar_core.MAX_EVENT_LENGTH == 200
-    assert events[(1, 1)] == "z" * 200
+    assert events[(1, 1)] == [DayEvent("z" * 200)]
 
 
 def test_should_accept_feb_29_in_any_year():
-    assert parse_events_text("29feb  Leap", 2026) == {(2, 29): "Leap"}
+    assert parse_events_text("29feb  Leap", 2026) == {(2, 29): [DayEvent("Leap")]}
 
 
 def test_should_reject_impossible_dates():
@@ -55,18 +56,19 @@ def test_should_reject_impossible_dates():
 
 def test_should_accept_last_day_of_each_month():
     text = "31jan a\n30apr b\n31dec c\n"
-    assert parse_events_text(text, 2026) == {(1, 31): "a", (4, 30): "b", (12, 31): "c"}
+    assert parse_events_text(text, 2026) == {(1, 31): [DayEvent("a")], (4, 30): [DayEvent("b")],
+                                              (12, 31): [DayEvent("c")]}
 
 
 def test_should_skip_comments_and_blank_lines():
     text = "\n   \n# 01jan not an event\n  # indented comment\n02jan  Real\n"
-    assert parse_events_text(text, 2026) == {(1, 2): "Real"}
+    assert parse_events_text(text, 2026) == {(1, 2): [DayEvent("Real")]}
 
 
 def test_should_parse_events_file_via_text_parser(tmp_path):
     path = tmp_path / "events.txt"
     path.write_text("25dec  Christmas\n", encoding="utf-8")
-    assert parse_events_file(str(path), 2026) == {(12, 25): "Christmas"}
+    assert parse_events_file(str(path), 2026) == {(12, 25): [DayEvent("Christmas")]}
 
 
 def test_should_return_empty_dict_for_missing_or_none_events_path(tmp_path):
@@ -121,7 +123,7 @@ def test_should_not_warn_when_all_lines_parse(caplog):
 
 def test_should_not_print_or_log_title_when_rendering(caplog, capsys):
     caplog.set_level(logging.DEBUG)
-    create_calendar_pdf(io.BytesIO(), 2026, SECRET, {(1, 1): SECRET})
+    create_calendar_pdf(io.BytesIO(), 2026, SECRET, {(1, 1): [DayEvent(SECRET)]})
     out, err = capsys.readouterr()
     assert SECRET not in out + err
     for record in caplog.records:
@@ -158,7 +160,7 @@ def test_fit_text_returns_empty_when_even_ellipsis_does_not_fit():
 
 
 def test_should_render_million_char_event_quickly():
-    events = {(1, 1): "x" * 1_000_000, (6, 15): "y" * 1_000_000}
+    events = {(1, 1): [DayEvent("x" * 1_000_000)], (6, 15): [DayEvent("y" * 1_000_000)]}
     start = time.perf_counter()
     create_calendar_pdf(io.BytesIO(), 2026, "2026", events)
     assert time.perf_counter() - start < 5.0  # generous; O(n^2) took hours
@@ -183,14 +185,14 @@ def test_fit_text_never_returns_more_than_max_event_length_chars():
 
 def test_should_write_valid_pdf_to_bytesio_with_default_fonts():
     buf = io.BytesIO()
-    create_calendar_pdf(buf, 2026, "2026", {(1, 1): "New Year"})
+    create_calendar_pdf(buf, 2026, "2026", {(1, 1): [DayEvent("New Year")]})
     assert buf.getvalue().startswith(b"%PDF")
 
 
 def test_should_write_valid_pdf_with_explicit_fontset():
     fonts = FontSet("Courier", "Courier-Bold", "Times-Bold")
     buf = io.BytesIO()
-    create_calendar_pdf(buf, 2024, "Leap", {(2, 29): "Leap day"},
+    create_calendar_pdf(buf, 2024, "Leap", {(2, 29): [DayEvent("Leap day")]},
                         options=RenderOptions(fonts=fonts))
     assert buf.getvalue().startswith(b"%PDF")
 
@@ -337,7 +339,7 @@ def test_concurrent_renders_with_different_fonts_do_not_interfere(ttf_fonts):
 
     def render(fonts):
         buf = io.BytesIO()
-        create_calendar_pdf(buf, 2026, "T", {(1, 1): "event"},
+        create_calendar_pdf(buf, 2026, "T", {(1, 1): [DayEvent("event")]},
                             options=RenderOptions(fonts=fonts))
         return buf.getvalue()
 
@@ -358,7 +360,7 @@ ACCENTED = [chr(c) for c in range(0x1E00, 0x1F00)]
 def _accented_events():
     cells = [(m, d) for m in range(1, 13) for d in range(1, 29, 2)]
     return {
-        md: "".join(ACCENTED[(i * 12) % len(ACCENTED):][:12])
+        md: [DayEvent("".join(ACCENTED[(i * 12) % len(ACCENTED):][:12]))]
         for i, md in enumerate(cells)
     }
 
@@ -499,7 +501,7 @@ def test_each_style_renders_embedding_its_own_fonts_with_cyrillic_glyphs(ttf_fon
         assert missing == [], f"{face} lacks {missing}"
 
     buf = io.BytesIO()
-    create_calendar_pdf(buf, 2027, "Семья 2027", {(3, 8): CYRILLIC_EVENT},
+    create_calendar_pdf(buf, 2027, "Семья 2027", {(3, 8): [DayEvent(CYRILLIC_EVENT)]},
                         options=RenderOptions(fonts=fonts))
     embedded = _embedded_base_fonts(buf.getvalue())
     expected = {_postscript_name(f) for f in (fonts.regular, fonts.bold, fonts.title)}

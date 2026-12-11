@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 import web.app as web_app
 from conftest import assert_security_headers
-from calendar_core import FontSet
+from calendar_core import DayEvent, FontSet
 
 FORM = {"year": "2026", "title": "", "font": "Helvetica",
         "bold_font": "Helvetica-Bold", "title_font": "Helvetica-Bold"}
@@ -61,7 +61,7 @@ def test_should_pass_parsed_events_and_render_options_to_renderer(client, captur
     assert response.status_code == 200
     assert response.content == b"%PDF-fake"
     (call,) = captured
-    assert call["events"] == {(1, 1): "New Year", (5, 9): "Победа"}
+    assert call["events"] == {(1, 1): [DayEvent("New Year")], (5, 9): [DayEvent("Победа")]}
     assert call["title"] == "Family"
     assert isinstance(call["options"].fonts, FontSet)
 

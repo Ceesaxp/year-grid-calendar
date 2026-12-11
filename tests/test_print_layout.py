@@ -6,7 +6,7 @@ import pytest
 from reportlab.pdfgen import canvas as rl_canvas
 
 import calendar_core
-from calendar_core import RenderOptions, create_calendar_pdf
+from calendar_core import DayEvent, RenderOptions, create_calendar_pdf
 
 
 @pytest.fixture
@@ -171,14 +171,14 @@ def test_weekend_weekday_name_is_graphite_not_red(drawn):
 
 
 def test_event_days_get_a_full_width_bar_along_the_cell_top(drawn):
-    render(events={(3, 5): "a", (6, 7): "b"})
+    render(events={(3, 5): [DayEvent("a")], (6, 7): [DayEvent("b")]})
     bars = [a for a in drawn.get("rect", [])
             if a[3] == pytest.approx(calendar_core.EVENT_BAR)]
     assert calendar_core.EVENT_BAR == pytest.approx(0.8 * calendar_core.mm)
     assert len(bars) == 2
     assert all(w == pytest.approx(calendar_core.CELL_WIDTH) for _, _, w, _ in bars)
     # The bar's top edge is the cell's top edge.
-    cells = calendar_core.generate_calendar_cells(2027, {(3, 5): "a"})
+    cells = calendar_core.generate_calendar_cells(2027, {(3, 5): [DayEvent("a")]})
     index = next(i for i, c in enumerate(cells) if c[0] == "day" and c[2].month == 3
                  and c[2].day == 5 and not c[3])
     x, y = calendar_core._cell_origin(index)
@@ -219,7 +219,7 @@ def test_notes_lines_draw_three_hairlines_per_free_day(drawn):
 
 
 def test_event_days_keep_their_note_marks_at_the_fixed_rows(drawn):
-    render(notes="lines", events={(3, 10): "Dentist"})  # a 1-line event
+    render(notes="lines", events={(3, 10): [DayEvent("Dentist")]})  # a 1-line event
     note_calls = drawn["lines"][:-2]
     assert len(note_calls) == day_cell_count()
     assert all(len(segments) == 3 for (segments,) in note_calls)
@@ -232,7 +232,7 @@ def test_three_line_event_keeps_all_three_note_rows_at_a1(drawn):
     lines = calendar_core.wrap_event(LONG_EVENT, "Helvetica", calendar_core.EVENT_SIZE,
                                      calendar_core.CELL_WIDTH - 2 * calendar_core.PADDING)
     assert len(lines) == 3
-    render(notes="lines", events={(3, 10): LONG_EVENT})
+    render(notes="lines", events={(3, 10): [DayEvent(LONG_EVENT)]})
     counts = [len(segments) for (segments,) in drawn["lines"][:-2]]
     assert counts == [3] * day_cell_count()
 
@@ -241,7 +241,8 @@ def draw_one_day(event):
     from datetime import date
 
     c = rl_canvas.Canvas(io.BytesIO())
-    calendar_core._draw_day(c, 0, 0, 10, date(2027, 3, 10), False, event,
+    calendar_core._draw_day(c, 0, 0, 10, date(2027, 3, 10), False,
+                            [DayEvent(event)] if event else [],
                             RenderOptions(notes="lines"))
 
 
