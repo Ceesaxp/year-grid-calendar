@@ -1,46 +1,60 @@
-# Dockerfile for Digital Ocean App Platform
-# Alpine-based multi-stage build for minimal image size (~50-80MB)
+# Dockerfile for Digital Ocean App Platform (and the docker-compose image)
+# Alpine-based multi-stage build. Runtime dependencies come from uv.lock.
 
-# Stage 1: Download fonts
-FROM alpine:3.23 AS builder
+# Stage 1: Download fonts and verify them against fonts/SHA256SUMS
+FROM alpine:3.23 AS fonts
 
 RUN apk add --no-cache curl unzip
 
 WORKDIR /app/fonts
-COPY fonts/download_fonts.sh .
-RUN chmod +x download_fonts.sh && ./download_fonts.sh
+COPY fonts/download_fonts.sh fonts/SHA256SUMS ./
+RUN sh ./download_fonts.sh
 
-# Stage 2: Runtime
+# Stage 2: Install the locked runtime dependencies (no dev group) into a venv
+FROM python:3.12-alpine AS deps
+
+COPY --from=ghcr.io/astral-sh/uv:0.13.14 /uv /bin/uv
+
+# Use the image's Python; never download one or honour .python-version
+ENV UV_PYTHON_DOWNLOADS=never \
+    UV_PYTHON=/usr/local/bin/python3.12 \
+    UV_PROJECT_ENVIRONMENT=/app/.venv \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy
+
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
+
+# Stage 3: Runtime (no uv, no build tools)
 FROM python:3.12-alpine
 
 WORKDIR /app
 
-# Install Python dependencies
-# Note: reportlab may need build deps on some systems, but wheels are available
-RUN pip install --no-cache-dir \
-    reportlab>=4.0.0 \
-    fastapi>=0.104.0 \
-    uvicorn>=0.24.0 \
-    python-multipart>=0.0.6
+COPY --from=deps /app/.venv /app/.venv
 
-# Copy application files
+# Application files
 COPY src/ /app/src/
 COPY web/ /app/web/
 
-# Copy downloaded fonts from builder stage
-COPY --from=builder /app/fonts/*.ttf /app/fonts/
+# Verified fonts from the fonts stage
+COPY --from=fonts /app/fonts/*.ttf /app/fonts/
 
-# Create non-root user for security
-RUN adduser -D -u 1000 appuser && \
-    chown -R appuser:appuser /app
+# Non-root user; /app stays root-owned so the app cannot modify its own code
+RUN adduser -D -u 1000 appuser
 USER appuser
 
-# Expose port (DO App Platform uses 8080 by default)
+# FORWARDED_ALLOW_IPS: uvicorn trusts X-Forwarded-For from any peer ("*").
+# Acceptable ONLY because port 8080 is never published publicly (compose binds
+# 127.0.0.1; DO exposes it only via its load balancer) and the proxy in front
+# sets X-Forwarded-For itself. Override with the proxy's address/CIDR if known.
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    FORWARDED_ALLOW_IPS="*"
+
 EXPOSE 8080
 
-# Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')" || exit 1
 
-# Run the application
-CMD ["python", "-m", "uvicorn", "web.app:app", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["uvicorn", "web.app:app", "--host", "0.0.0.0", "--port", "8080"]

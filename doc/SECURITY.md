@@ -93,11 +93,13 @@ Referrer-Policy: strict-origin-when-cross-origin
 ### 6. Container Security
 
 **Docker Best Practices:**
-- ✅ Non-root user (`appuser`)
-- ✅ Slim base image (minimal attack surface)
-- ✅ No unnecessary packages
-- ✅ Read-only font mounts
-- ✅ Health checks for monitoring
+- ✅ Non-root user (`appuser`, uid 1000); application files root-owned
+- ✅ Multi-stage builds on Alpine (`Dockerfile.do`) / Debian slim (`web/Dockerfile`); no uv or build tools at runtime
+- ✅ Runtime dependencies installed from `uv.lock` (`uv sync --frozen --no-dev`); pinned uv binary
+- ✅ Fonts downloaded over HTTPS (`curl -fsSL`) from versioned URLs and verified against `fonts/SHA256SUMS`; a mismatch fails the build
+- ✅ App port 8080 bound to `127.0.0.1` in compose; reachable only through Caddy (2MB request body cap)
+- ✅ `FORWARDED_ALLOW_IPS=*` so per-IP rate limiting sees real client IPs. Safe only while the port is not public and the proxy overwrites `X-Forwarded-For`
+- ✅ Health checks for monitoring (note: `restart: unless-stopped` does not restart unhealthy containers; see DEPLOYMENT.md)
 
 ### 7. Logging and Monitoring
 

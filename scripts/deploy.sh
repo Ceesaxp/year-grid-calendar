@@ -56,7 +56,7 @@ fi
 echo ""
 echo "🏥 Testing health endpoint..."
 for i in {1..10}; do
-    if curl -sf http://localhost:8000/health > /dev/null 2>&1; then
+    if curl -sf http://localhost:8080/health > /dev/null 2>&1; then
         echo "✅ Service is healthy"
         break
     else
@@ -88,8 +88,8 @@ echo "   Add the contents of 'Caddyfile' to your Caddy configuration"
 echo "   Then reload: docker exec caddy caddy reload --config /etc/caddy/Caddyfile"
 echo ""
 echo "2. Test the service locally:"
-echo "   curl http://localhost:8000/health"
-echo "   Or visit: http://localhost:8000"
+echo "   curl http://localhost:8080/health"
+echo "   Or visit: http://localhost:8080"
 echo ""
 echo "3. Access via domain (after Caddy config):"
 echo "   https://year-grid.ceesaxp.org"
