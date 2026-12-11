@@ -377,13 +377,7 @@ def draw_cell(
     event: str | None,
     fonts: FontSet = DEFAULT_FONTS,
 ):
-    """Draw a single cell."""
-    # Draw cell border
-    border_color = black  # GRAY_50 if is_gray else black
-    c.setStrokeColor(border_color)
-    c.setLineWidth(BORDER)
-    c.rect(x, y, CELL_WIDTH, CELL_HEIGHT)
-
+    """Draw a single cell's contents (borders come from draw_grid)."""
     if cell_type == "empty":
         # Empty cell (Feb 29 on non-leap years) - just draw border, no content
         pass
@@ -490,6 +484,22 @@ def draw_cell(
             c.drawString(x + padding, bullet_y, "•")
 
 
+def draw_grid(c: canvas.Canvas) -> None:
+    """Draw every cell border once: the interior lines, then the outer frame."""
+    left = GRID_X + BORDER
+    right = left + COLS * CELL_WIDTH
+    top = GRID_Y + GRID_HEIGHT - BORDER
+    bottom = top - ROWS * CELL_HEIGHT
+    interior = [(left + k * CELL_WIDTH, bottom, left + k * CELL_WIDTH, top)
+                for k in range(1, COLS)]
+    interior += [(left, top - k * CELL_HEIGHT, right, top - k * CELL_HEIGHT)
+                 for k in range(1, ROWS)]
+    c.setStrokeColor(black)
+    c.setLineWidth(BORDER)
+    c.lines(interior)
+    c.rect(left, bottom, right - left, top - bottom)
+
+
 def create_calendar_pdf(
     output: str | BinaryIO,
     year: int,
@@ -539,6 +549,8 @@ def create_calendar_pdf(
         if col >= COLS:
             col = 0
             row += 1
+
+    draw_grid(c)
 
     with _SAVE_LOCK:  # see _SAVE_LOCK: font subsetting mutates shared faces
         c.save()
