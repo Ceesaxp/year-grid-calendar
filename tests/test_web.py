@@ -372,3 +372,49 @@ def test_sitemap_falls_back_to_template_mtime(client, monkeypatch):
     mtime = web_app.INDEX_TEMPLATE_PATH.stat().st_mtime
     expected = dt.datetime.fromtimestamp(mtime, dt.timezone.utc).date().isoformat()
     assert f"<lastmod>{expected}</lastmod>" in client.get("/sitemap.xml").text
+
+
+# --- static caching -------------------------------------------------------------
+
+
+def test_static_files_are_cached_for_a_day(client):
+    for path in ("/static/app.js", "/static/og-image.png"):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "public, max-age=86400", path
+        assert_security_headers(response)
+
+
+def run_cache_middleware(path, status):
+    import anyio
+    sent = []
+
+    async def downstream(scope, receive, send):
+        await send({"type": "http.response.start", "status": status, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "path": path, "method": "GET", "headers": []}
+    anyio.run(web_app.StaticCacheMiddleware(downstream), scope, receive, send)
+    return dict(sent[0]["headers"]).get(b"cache-control")
+
+
+@pytest.mark.parametrize("status", [200, 206, 304])
+def test_web_fonts_are_cached_for_a_year_as_immutable(status):
+    assert run_cache_middleware("/static/fonts/PT_Sans-Web-Regular.woff2", status) == (
+        b"public, max-age=31536000, immutable")
+
+
+def test_missing_static_files_are_not_cached():
+    assert run_cache_middleware("/static/fonts/nope.woff2", 404) is None
+    assert run_cache_middleware("/static/nope.js", 404) is None
+
+
+@pytest.mark.parametrize("path", ["/", "/health", "/sitemap.xml", "/staticx/a.js"])
+def test_pages_outside_static_get_no_cache_control_from_the_middleware(path):
+    assert run_cache_middleware(path, 200) is None

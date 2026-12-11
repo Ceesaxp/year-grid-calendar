@@ -379,8 +379,41 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_with_headers)
 
 
+STATIC_CACHE_CONTROL = "public, max-age=86400"
+# Web font files are rebuilt with the image and never edited in place.
+FONT_CACHE_CONTROL = "public, max-age=31536000, immutable"
+CACHEABLE_STATUSES = frozenset({200, 206, 304})
+
+
+class StaticCacheMiddleware:
+    """Pure ASGI middleware adding Cache-Control to successful /static/ responses.
+
+    Errors (e.g. a 404 under /static/fonts/) are left uncached.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path = scope.get("path", "") if scope["type"] == "http" else ""
+        if not path.startswith("/static/"):
+            await self.app(scope, receive, send)
+            return
+        policy = (FONT_CACHE_CONTROL if path.startswith("/static/fonts/")
+                  else STATIC_CACHE_CONTROL)
+
+        async def send_with_cache_control(message: Message) -> None:
+            if (message["type"] == "http.response.start"
+                    and message["status"] in CACHEABLE_STATUSES):
+                MutableHeaders(scope=message)["Cache-Control"] = policy
+            await send(message)
+
+        await self.app(scope, receive, send_with_cache_control)
+
+
 # Add middleware: the last added is the outermost, so security headers wrap
 # every response produced by the inner middleware (429, 413) and the app.
+app.add_middleware(StaticCacheMiddleware)
 app.add_middleware(MaxBodySizeMiddleware, max_bytes=MAX_REQUEST_BYTES)
 app.add_middleware(RateLimitMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
