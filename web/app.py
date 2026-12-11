@@ -620,7 +620,7 @@ STYLE_DEFAULT_OPTION = '<option value="" selected>Style default</option>'
 def generate_style_options(selected: str = DEFAULT_STYLE) -> str:
     """HTML options for the print style select: label and a one-line description."""
     return "\n".join(
-        f'<option value="{s.key}"{" selected" if s.key == selected else ""}>'
+        f'<option value="{html.escape(s.key)}"{" selected" if s.key == selected else ""}>'
         f"{html.escape(s.label)}: {html.escape(s.description)}</option>"
         for s in STYLES.values()
     )
@@ -629,7 +629,7 @@ def generate_style_options(selected: str = DEFAULT_STYLE) -> str:
 def generate_paper_options(selected: str = "A1") -> str:
     """HTML options for the paper size select."""
     return "\n".join(
-        f'<option value="{p}"{" selected" if p == selected else ""}>{p}</option>'
+        f'<option value="{html.escape(p)}"{" selected" if p == selected else ""}>{html.escape(p)}</option>'
         for p in PAPER_SIZES
     )
 
@@ -802,16 +802,10 @@ def render_home_page(year: int) -> str:
 async def home():
     """Serve the main page with calendar generation form.
 
-    This page is SEO-optimized with:
-    - Meta tags for search engines (description, keywords, canonical)
-    - Open Graph tags for Facebook/LinkedIn sharing
-    - Twitter Card tags for Twitter sharing
-    - JSON-LD structured data for rich search results
-    - Semantic HTML (header, main, footer) for accessibility
-
-    See SEO_IMPROVEMENTS.md for complete documentation.
+    The page (web/templates/index.html) carries a title and description
+    naming the default year, a canonical link, Open Graph and Twitter tags,
+    and WebApplication and FAQPage JSON-LD.
     """
-
     return render_home_page(default_year(today_utc()))
 
 
