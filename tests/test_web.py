@@ -415,6 +415,16 @@ def test_missing_static_files_are_not_cached():
     assert run_cache_middleware("/static/nope.js", 404) is None
 
 
+def test_registers_the_woff2_media_type_missing_from_slim_images(monkeypatch):
+    import mimetypes
+    # A db built from Python's defaults only, as in the alpine and slim images
+    # that have no /etc/mime.types.
+    monkeypatch.setattr(mimetypes, "_db", mimetypes.MimeTypes())
+    assert mimetypes.guess_type("a.woff2")[0] is None
+    web_app.register_media_types()
+    assert mimetypes.guess_type("a.woff2")[0] == "font/woff2"
+
+
 @pytest.mark.parametrize("path", ["/", "/health", "/sitemap.xml", "/staticx/a.js"])
 def test_pages_outside_static_get_no_cache_control_from_the_middleware(path):
     assert run_cache_middleware(path, 200) is None

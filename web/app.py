@@ -5,6 +5,7 @@ import io
 import json
 import logging
 import math
+import mimetypes
 import os
 import re
 import string
@@ -79,6 +80,14 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None,
 )
+
+def register_media_types() -> None:
+    """Media types StaticFiles needs that Python's defaults lack; slim and
+    alpine images have no /etc/mime.types to supply them."""
+    mimetypes.add_type("font/woff2", ".woff2")
+
+
+register_media_types()
 
 # Mount static files
 STATIC_DIR = Path(__file__).parent / "static"
