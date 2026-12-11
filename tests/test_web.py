@@ -325,3 +325,17 @@ def test_should_turn_week_numbers_on_for_checkbox_values(client, captured, value
 def test_should_leave_week_numbers_off_for_other_values(client, captured, value):
     assert post(client, week_numbers=value).status_code == 200
     assert captured[0].week_numbers is False
+
+
+# --- HEAD ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", ["/", "/robots.txt", "/sitemap.xml", "/health"])
+def test_head_returns_get_status_and_headers_without_a_body(client, path):
+    get = client.get(path)
+    head = client.head(path)
+    assert head.status_code == get.status_code == 200
+    assert head.content == b""
+    assert head.headers["content-type"] == get.headers["content-type"]
+    assert head.headers["content-length"] == get.headers["content-length"]
+    assert_security_headers(head)

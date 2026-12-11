@@ -668,7 +668,7 @@ def render_home_page() -> str:
     )
 
 
-@app.get("/", response_class=HTMLResponse)
+@app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def home():
     """Serve the main page with calendar generation form.
 
@@ -838,7 +838,7 @@ def render_calendar_pdf(
     return buffer.getvalue()
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 async def health_check():
     """Health check endpoint."""
     return {
@@ -851,7 +851,7 @@ async def health_check():
 #
 # Helpers for SEO
 #
-@app.get("/robots.txt", response_class=PlainTextResponse)
+@app.api_route("/robots.txt", methods=["GET", "HEAD"], response_class=PlainTextResponse)
 async def robots():
     """Serve robots.txt for SEO."""
     return f"""User-agent: *
@@ -862,7 +862,7 @@ Sitemap: {BASE_URL}/sitemap.xml
 """
 
 
-@app.get("/sitemap.xml", response_class=Response)
+@app.api_route("/sitemap.xml", methods=["GET", "HEAD"], response_class=Response)
 async def sitemap():
     """Serve sitemap.xml for SEO."""
     content = f"""<?xml version="1.0" encoding="UTF-8"?>
