@@ -1,164 +1,86 @@
 # Fonts for Year Grid Calendar
 
-This directory contains open-source fonts bundled with the calendar generator.
+This directory holds the open-source fonts used by the calendar's print styles.
+The font files are not committed; download them with one command.
 
 ## Quick Setup
-
-Download all fonts with one command:
 
 ```bash
 ./download_fonts.sh
 ```
 
-This will download 5 carefully selected font families optimized for calendar design.
+The script downloads every file from a pinned URL (a release tag or a fixed
+commit) into a temporary directory, verifies each one against `SHA256SUMS`,
+and installs only if every checksum matches. If one check fails, nothing is
+installed.
 
-## Included Fonts
+## Print Styles
 
-### 1. **Noto Sans** (Google)
-- **License**: SIL Open Font License
-- **Best for**: Universal content, excellent Unicode support
-- **Special**: Full Cyrillic support for Russian/Ukrainian text
-- **Files**: NotoSans-Regular.ttf, NotoSans-Bold.ttf, NotoSans-Italic.ttf
+Every face is OFL licensed, covers Latin and Cyrillic, and is static
+TrueType. The body faces use tabular digits by default, so day numbers line
+up down the grid.
 
-### 2. **Inter** (Rasmus Andersson)
-- **License**: SIL Open Font License
-- **Best for**: Digital displays, excellent number clarity
-- **Special**: Optimized for screens, great at small sizes
-- **Files**: Inter-Regular.ttf, Inter-Bold.ttf
+| Style | Regular / Bold / Italic | Title |
+|---|---|---|
+| `clear` (default) | PT Sans | PT Sans Bold |
+| `compact` | IBM Plex Sans Condensed | Oswald Bold |
+| `classic` | Source Serif 4 | Prata Regular |
+| `modern` | IBM Plex Sans | Unbounded Black |
+| `neutral` | Noto Sans | Noto Sans Bold |
 
-### 3. **Roboto** (Google)
-- **License**: Apache 2.0
-- **Best for**: Modern, clean designs
-- **Special**: Geometric yet friendly, includes Cyrillic
-- **Files**: Roboto-Regular.ttf, Roboto-Bold.ttf, Roboto-Italic.ttf
+## Files and Sources
 
-### 4. **Montserrat** (Julieta Ulanovsky)
-- **License**: SIL Open Font License
-- **Best for**: Titles and headers
-- **Special**: Beautiful geometric sans-serif, inspired by Buenos Aires signage
-- **Files**: Montserrat-Regular.ttf, Montserrat-Bold.ttf, Montserrat-Italic.ttf
+| Files | Source (pinned) |
+|---|---|
+| `PT_Sans-Web-{Regular,Bold,Italic}.ttf` | google/fonts at commit `d09e8d5`, `ofl/ptsans` |
+| `IBMPlexSansCondensed-{Regular,Bold,Italic}.ttf` | IBM/plex release `@ibm/plex-sans-condensed@2.3.1` (the google/fonts copy lacks Cyrillic) |
+| `Oswald-Bold.ttf` | googlefonts/OswaldFont at commit `8979526` |
+| `SourceSerif4-{Regular,Bold,It}.ttf` | adobe-fonts/source-serif release `4.005R` |
+| `Prata-Regular.ttf` | google/fonts at commit `d09e8d5`, `ofl/prata` |
+| `IBMPlexSans-{Regular,Bold,Italic}.ttf` | IBM/plex release `@ibm/plex-sans@1.3.6` |
+| `Unbounded-Black.ttf` | googlefonts/unbounded at commit `f3ec432` |
+| `NotoSans-{Regular,Bold,Italic}.ttf` | notofonts/latin-greek-cyrillic release `NotoSans-v2.013` |
 
-### 5. **Source Sans Pro** (Adobe)
-- **License**: SIL Open Font License
-- **Best for**: Professional documents, body text
-- **Special**: Adobe's first open-source typeface, highly legible
-- **Files**: SourceSansPro-Regular.ttf, SourceSansPro-Bold.ttf, SourceSansPro-Italic.ttf
+To change a font, update its URL in `download_fonts.sh` and its line in
+`SHA256SUMS` together, with the hash computed from the file you downloaded.
 
-## Why These Fonts?
-
-**Calendar-Specific Requirements:**
-- ✅ Excellent number legibility (dates!)
-- ✅ Clear at multiple sizes
-- ✅ Professional appearance
-- ✅ Unicode support (international characters)
-- ✅ Cyrillic support (Russian names/events)
-- ✅ Open-source and free
-
-**Recommended Combinations:**
-
-| Use Case | Title Font | Body Font | Why |
-|----------|-----------|-----------|-----|
-| Modern & Clean | Montserrat Bold | Inter Regular | Geometric contrast |
-| Professional | Source Sans Pro Bold | Source Sans Pro Regular | Consistent family |
-| Universal | Noto Sans Bold | Noto Sans Regular | Best Unicode support |
-| Tech-forward | Roboto Bold | Inter Regular | Digital-optimized |
-| Classic | Source Sans Pro Bold | Noto Sans Regular | Reliable legibility |
-
-## Unicode Support
-
-**Full Cyrillic Support:**
-- Noto Sans ⭐ (Best)
-- Roboto ⭐
-- Montserrat (Basic)
-
-**For Russian/Ukrainian events**, use **Noto Sans** or **Roboto**.
-
-## Font Weights Included
-
-All fonts include:
-- **Regular**: For body text, dates, events
-- **Bold**: For weekends, month labels, titles
-- **Italic**: For event descriptions (where available)
-
-## Manual Installation (Alternative)
-
-If the script doesn't work, download manually:
-
-1. **Noto Sans**: https://fonts.google.com/noto/specimen/Noto+Sans
-2. **Inter**: https://github.com/rsms/inter/releases
-3. **Roboto**: https://github.com/googlefonts/roboto/releases
-4. **Montserrat**: https://github.com/JulietaUla/Montserrat/releases
-5. **Source Sans Pro**: https://github.com/adobe-fonts/source-sans/releases
-
-Place `.ttf` files in this directory.
-
-## Usage in Calendar Generator
+## Usage
 
 ### CLI
 ```bash
-./main.py -y 2026 \
-  -r NotoSans-Regular \
-  -b NotoSans-Bold \
-  -T Montserrat-Bold \
-  -e events_cyrillic.txt
+./main.py -y 2026 --style classic -e events_cyrillic.txt
+./main.py -y 2026 --style clear -T NotoSans-Bold   # override one face
 ```
 
 ### Web Interface
-Fonts will automatically appear in the dropdown menus once downloaded.
+Choose a style from the Style menu. Individual faces can be overridden under
+"Advanced: Custom fonts"; every downloaded font appears there.
 
 ## License Information
 
-All fonts are **free for personal and commercial use**:
-- **OFL (Open Font License)**: Noto Sans, Inter, Montserrat, Source Sans Pro
-- **Apache 2.0**: Roboto
-
-No attribution required (though appreciated).
-
-## File Structure
-
-```
-fonts/
-├── README.md                    # This file
-├── download_fonts.sh            # Auto-download script
-├── NotoSans-Regular.ttf
-├── NotoSans-Bold.ttf
-├── NotoSans-Italic.ttf
-├── Inter-Regular.ttf
-├── Inter-Bold.ttf
-├── Roboto-Regular.ttf
-├── Roboto-Bold.ttf
-├── Roboto-Italic.ttf
-├── Montserrat-Regular.ttf
-├── Montserrat-Bold.ttf
-├── Montserrat-Italic.ttf
-├── SourceSansPro-Regular.ttf
-├── SourceSansPro-Bold.ttf
-└── SourceSansPro-Italic.ttf
-```
+All fonts are licensed under the **SIL Open Font License (OFL)** and are free
+for personal and commercial use.
 
 ## Troubleshooting
 
 **Script fails to download:**
-- Check internet connection
-- Try manual download from links above
-- Ensure `curl` and `unzip` are installed
+- Check your internet connection
+- Ensure `curl`, `unzip` and `sha256sum` (or `shasum`) are installed
+
+**Checksum verification failed:**
+- Nothing was installed. Re-run the script; if it fails again, the upstream
+  file has changed and the pinned URL or hash needs review.
 
 **Fonts not appearing in web app:**
 - Restart the web service after downloading fonts
-- Check that `.ttf` files are in this directory
-- Verify file permissions: `chmod 644 *.ttf`
-
-**Cyrillic text not displaying:**
-- Use **Noto Sans** or **Roboto** (best Cyrillic support)
-- Ensure font files are properly downloaded
-- Check that events file is saved as UTF-8
+- Check that the `.ttf` files are in this directory
 
 ## Credits
 
-- **Noto Sans**: Google Fonts, Design by Monotype
-- **Inter**: Rasmus Andersson
-- **Roboto**: Christian Robertson (Google)
-- **Montserrat**: Julieta Ulanovsky
-- **Source Sans Pro**: Paul D. Hunt (Adobe)
-
-Thank you to all the designers and foundries for making these excellent fonts freely available!
+- **PT Sans**: ParaType
+- **IBM Plex Sans / Condensed**: Mike Abbink and Bold Monday for IBM
+- **Oswald**: Vernon Adams and contributors
+- **Source Serif 4**: Frank Grießhammer (Adobe)
+- **Prata**: Cyreal
+- **Unbounded**: NaN, for Unbounded Network
+- **Noto Sans**: Google Fonts, design by Monotype
