@@ -78,8 +78,34 @@ def test_render_template_json_escapes_values_for_script_blocks():
     assert json.loads(out) == '</script><!-- & "q"'
 
 
-def test_home_page_template_is_loaded_once_at_import():
-    assert web_app.INDEX_TEMPLATE.template.lstrip().startswith("<!DOCTYPE html>")
+def test_home_page_does_not_read_the_template_file_per_request(client, monkeypatch):
+    import builtins
+    import io
+    from pathlib import Path
+
+    template = web_app.INDEX_TEMPLATE_PATH.resolve()
+    reads = []
+
+    def spy(original, path_of):
+        def wrapper(*args, **kwargs):
+            try:
+                if Path(path_of(args)).resolve() == template:
+                    reads.append(original.__name__)
+            except TypeError:  # an fd or other non-path argument
+                pass
+            return original(*args, **kwargs)
+        return wrapper
+
+    for owner, name in ((builtins, "open"), (io, "open")):
+        monkeypatch.setattr(owner, name, spy(getattr(owner, name), lambda a: a[0]))
+    for name in ("open", "read_text", "read_bytes"):
+        monkeypatch.setattr(Path, name, spy(getattr(Path, name), lambda a: a[0]))
+
+    for _ in range(3):
+        response = client.get("/")
+        assert response.status_code == 200
+        assert response.text.lstrip().startswith("<!DOCTYPE html>")
+    assert reads == []
 
 
 # --- default year -------------------------------------------------------------
