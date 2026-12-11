@@ -39,6 +39,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 from calendar_core import (
     MAX_EVENT_LINES,
     MAX_EVENTS_PER_DAY,
+    NOTES_MODES,
     PAPER_SIZES,
     Events,
     RenderOptions,
@@ -503,6 +504,23 @@ def validate_paper(paper: str) -> str:
     return paper
 
 
+def validate_notes(notes: str) -> str:
+    """Return notes if it is a notes mode; 400 with a fixed message otherwise."""
+    if notes not in NOTES_MODES:
+        raise HTTPException(
+            status_code=400, detail="Unknown notes style; choose lines, dots or none."
+        )
+    return notes
+
+
+WEEK_NUMBERS_ON = frozenset({"on", "true", "1"})
+
+
+def parse_week_numbers(value: str) -> bool:
+    """A checkbox: "on", "true" or "1" turn week numbers on; anything else, off."""
+    return value in WEEK_NUMBERS_ON
+
+
 def validate_events_file(file: UploadFile) -> None:
     """Validate uploaded events file.
 
@@ -676,6 +694,8 @@ async def generate_calendar(
     font: str = Form(""),
     bold_font: str = Form(""),
     title_font: str = Form(""),
+    notes: str = Form("lines"),
+    week_numbers: str = Form(""),
     events_text: str = Form(""),
     events_file: UploadFile = File(None),
 ):
@@ -697,6 +717,8 @@ async def generate_calendar(
             bold=validate_optional_font(bold_font, "bold font"),
             title=validate_optional_font(title_font, "title font"),
         )
+        notes = validate_notes(notes)
+        show_week_numbers = parse_week_numbers(week_numbers)
 
         validate_events_text(events_text)
         if events_file and events_file.filename:
@@ -718,12 +740,14 @@ async def generate_calendar(
     # Operational data only: never the title text or event contents.
     logger.info(
         "Calendar generation request: year=%d style=%s paper=%s overrides=%s "
-        "events=%d title_len=%d",
-        year, style, paper, overrides, len(events), len(calendar_title),
+        "notes=%s week_numbers=%s events=%d title_len=%d",
+        year, style, paper, overrides, notes, show_week_numbers, len(events),
+        len(calendar_title),
     )
 
     pdf = await render_with_queue_limit(
-        year, calendar_title, events, style, paper, overrides
+        year, calendar_title, events, style, paper, overrides,
+        notes, show_week_numbers,
     )
 
     logger.info("Generated calendar PDF: year=%d bytes=%d", year, len(pdf))
@@ -767,6 +791,8 @@ async def render_with_queue_limit(
     style: str,
     paper: str,
     overrides: "FontOverrides",
+    notes: str = "lines",
+    week_numbers: bool = False,
 ) -> bytes:
     """Render in a worker thread, refusing with 503 when the render queue is full."""
     global renders_pending
@@ -781,7 +807,7 @@ async def render_with_queue_limit(
     try:
         return await anyio.to_thread.run_sync(
             render_calendar_pdf, year, title, events, style, paper, overrides,
-            limiter=RENDER_LIMITER,
+            notes, week_numbers, limiter=RENDER_LIMITER,
         )
     except Exception as e:
         logger.error("Error generating calendar: %s", type(e).__name__)
@@ -797,15 +823,18 @@ def render_calendar_pdf(
     style: str,
     paper: str,
     overrides: "FontOverrides",
+    notes: str = "lines",
+    week_numbers: bool = False,
 ) -> bytes:
     """CPU-bound: register fonts and render the PDF into memory. Run in a thread."""
     fonts = with_font_overrides(
         setup_style(style), overrides.regular, overrides.bold, overrides.title
     )
     buffer = io.BytesIO()
-    create_calendar_pdf(
-        buffer, year, title, events, options=RenderOptions(fonts=fonts, paper=paper)
+    options = RenderOptions(
+        fonts=fonts, paper=paper, notes=notes, week_numbers=week_numbers
     )
+    create_calendar_pdf(buffer, year, title, events, options=options)
     return buffer.getvalue()
 
 

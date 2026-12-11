@@ -284,3 +284,44 @@ def test_should_not_expose_api_docs(client, path):
     response = client.get(path)
     assert response.status_code == 404
     assert_security_headers(response)
+
+
+# --- notes and week numbers ---------------------------------------------------
+
+
+def test_should_default_to_ruled_notes_without_week_numbers(client, captured):
+    assert post(client).status_code == 200
+    assert captured[0].notes == "lines"
+    assert captured[0].week_numbers is False
+
+
+@pytest.mark.parametrize("notes", ["lines", "dots", "none"])
+def test_should_pass_each_notes_mode_to_renderer(client, captured, notes):
+    assert post(client, notes=notes).status_code == 200
+    assert captured[0].notes == notes
+
+
+def test_should_treat_blank_notes_as_the_default(client, captured):
+    assert post(client, notes="").status_code == 200  # FastAPI: blank form value = absent
+    assert captured[0].notes == "lines"
+
+
+@pytest.mark.parametrize("notes", ["grid", "LINES", " lines", "<b>ZZQ"])
+def test_should_reject_unknown_notes_mode_with_fixed_message(client, captured, notes):
+    response = post(client, notes=notes)
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Unknown notes style; choose lines, dots or none."
+    assert "ZZQ" not in response.text
+    assert captured == []
+
+
+@pytest.mark.parametrize("value", ["on", "true", "1"])
+def test_should_turn_week_numbers_on_for_checkbox_values(client, captured, value):
+    assert post(client, week_numbers=value).status_code == 200
+    assert captured[0].week_numbers is True
+
+
+@pytest.mark.parametrize("value", ["", "off", "0", "false", "yes"])
+def test_should_leave_week_numbers_off_for_other_values(client, captured, value):
+    assert post(client, week_numbers=value).status_code == 200
+    assert captured[0].week_numbers is False
