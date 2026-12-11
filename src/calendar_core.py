@@ -159,13 +159,15 @@ class RenderOptions:
     """Everything about how one calendar is drawn, apart from its content.
 
     fonts: registered faces; paper: "A1", "A2" or "A3"; notes: "lines",
-    "dots" or "none"; week_numbers: show ISO week numbers on Mondays.
+    "dots" or "none"; week_numbers: show ISO week numbers on Mondays;
+    credit: a small line under the grid's bottom-right corner, or None.
     """
 
     fonts: FontSet = DEFAULT_FONTS
     paper: str = "A1"
     notes: str = "lines"
     week_numbers: bool = False
+    credit: str | None = None
 
     def __post_init__(self):
         if self.paper not in PAPER_SIZES:
@@ -228,6 +230,9 @@ EVENT_BAR = 0.8 * mm  # accent bar along the top of days with events
 NOTE_CLEARANCE = 1.5  # min gap between event text and a note row, points
 NOTE_SPACING = 6.5 * mm  # writing lines, measured up from the cell bottom
 MARKER_FILL = 0.7  # month name length as a share of the cell height
+CREDIT_SIZE = 7
+CREDIT_GAP = 5 * mm  # grid bottom to the credit's baseline, inside the margin
+MAX_CREDIT_LENGTH = 100  # characters of the credit line kept
 
 # Event text
 MAX_EVENT_LENGTH = 200  # characters kept per event at parse time
@@ -707,6 +712,14 @@ def draw_grid(c: canvas.Canvas, cells: list[Any]) -> None:
     c.restoreState()
 
 
+def draw_credit(c: canvas.Canvas, credit: str, fonts: FontSet) -> None:
+    """The credit line in the bottom margin, right-aligned to the grid's right edge."""
+    c.setFillColor(GRAY_50)
+    c.setFont(fonts.regular, CREDIT_SIZE)
+    c.drawRightString(GRID_X + BORDER + COLS * CELL_WIDTH, GRID_Y - CREDIT_GAP,
+                      credit[:MAX_CREDIT_LENGTH])
+
+
 def _draw_month(c, x, y, value, is_gray, fonts: FontSet) -> None:
     """Month name set vertically (reading bottom to top), centred in the cell."""
     size = month_marker_size(fonts.bold)
@@ -866,6 +879,8 @@ def create_calendar_pdf(
                   first_in_row=index in row_starts, hidden=hidden)
 
     draw_grid(c, cells)
+    if options.credit:
+        draw_credit(c, options.credit, fonts)
 
     with _SAVE_LOCK:  # see _SAVE_LOCK: font subsetting mutates shared faces
         c.save()
