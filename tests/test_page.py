@@ -4,6 +4,7 @@ import html
 import json
 import re
 import string
+import struct
 from datetime import date
 
 import pytest
@@ -210,6 +211,16 @@ def test_json_ld_faq_page_has_the_three_questions_verbatim(seo_page):
     assert pairs == EXPECTED_FAQ
     assert all(q["@type"] == "Question" for q in faq["mainEntity"])
     assert all(q["acceptedAnswer"]["@type"] == "Answer" for q in faq["mainEntity"])
+
+
+def test_og_image_is_a_1200_by_630_png_under_300_kb(client):
+    response = client.get("/static/og-image.png")
+    assert response.status_code == 200
+    png = response.content
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and png[12:16] == b"IHDR"
+    width, height = struct.unpack(">II", png[16:24])
+    assert (width, height) == (1200, 630)
+    assert len(png) < 300 * 1024
 
 
 def test_only_inline_scripts_are_json_ld_and_there_are_no_event_handlers(seo_page):
