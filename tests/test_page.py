@@ -621,6 +621,38 @@ def test_each_custom_font_select_has_a_hidden_no_preview_note(page):
                 "No preview for this font; the PDF will use it.</p>") in details
 
 
+MENU_FONTS = ["Oswald-Bold", "Prata-Regular", "PT_Sans-Web-Bold", "PT_Sans-Web-Regular",
+              "Some-Italic", "Unbounded-Black"]
+
+
+def option_values(options_html):
+    return re.findall(r'<option value="([^"]*)"', options_html)
+
+
+def test_regular_menu_lists_fonts_without_bold_black_or_italic(monkeypatch):
+    monkeypatch.setattr(web_app, "ALL_FONTS", MENU_FONTS)
+    assert option_values(web_app.generate_font_options()) == [
+        "", "Prata-Regular", "PT_Sans-Web-Regular"]
+
+
+def test_bold_menu_lists_bold_and_black_fonts(monkeypatch):
+    monkeypatch.setattr(web_app, "ALL_FONTS", MENU_FONTS)
+    assert option_values(web_app.generate_bold_font_options()) == [
+        "", "Oswald-Bold", "PT_Sans-Web-Bold", "Unbounded-Black"]
+
+
+def test_title_menu_lists_every_offered_font(monkeypatch):
+    monkeypatch.setattr(web_app, "ALL_FONTS", MENU_FONTS)
+    assert option_values(web_app.generate_title_font_options()) == ["", *MENU_FONTS]
+
+
+def test_page_uses_the_title_menu_for_the_title_select(client, monkeypatch):
+    monkeypatch.setattr(web_app, "ALL_FONTS", MENU_FONTS)
+    page = client.get("/").text
+    title = re.search(r'<select id="title_font" name="title_font">(.*?)</select>', page, re.S)[1]
+    assert option_values(title) == ["", *MENU_FONTS]
+
+
 def test_font_options_escape_name_and_family(monkeypatch):
     monkeypatch.setattr(web_app, "ALL_FONTS", ['A"&x'])
     monkeypatch.setattr(web_app, "WEB_FONT_FAMILIES", {'A"&x': 'ygc-A"&x'})

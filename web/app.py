@@ -740,18 +740,24 @@ def font_select_options(fonts, selected=None):
 
 
 def generate_font_options(selected=None):
-    """Generate HTML options for a custom regular font select."""
-    regular_fonts = [f for f in ALL_FONTS if "Bold" not in f and "Italic" not in f]
+    """HTML options for the custom regular font select: no Bold, Black or Italic."""
+    regular_fonts = [f for f in ALL_FONTS
+                     if not any(w in f for w in ("Bold", "Black", "Italic"))]
     return font_select_options(regular_fonts, selected)
 
 
 def generate_bold_font_options(selected=None):
-    """Generate HTML options for a custom bold or title font select."""
-    # Prefer bold variants
-    bold_fonts = [f for f in ALL_FONTS if "Bold" in f]
+    """HTML options for the custom bold font select: Bold and Black faces,
+    or the regular ones if there are none."""
+    bold_fonts = [f for f in ALL_FONTS if "Bold" in f or "Black" in f]
     if not bold_fonts:
-        bold_fonts = [f for f in ALL_FONTS if "Bold" not in f and "Italic" not in f]
+        return generate_font_options(selected)
     return font_select_options(bold_fonts, selected)
+
+
+def generate_title_font_options(selected=None):
+    """HTML options for the custom title font select: any offered face."""
+    return font_select_options(ALL_FONTS, selected)
 
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -886,7 +892,7 @@ def render_home_page(year: int) -> str:
             "faq_details": generate_faq_details(FAQ),
             "regular_options": generate_font_options(),
             "bold_options": generate_bold_font_options(),
-            "title_options": generate_bold_font_options(),
+            "title_options": generate_title_font_options(),
         },
         json_values={
             "jsonld_web_application": web_application_ld(BASE_URL, description),
