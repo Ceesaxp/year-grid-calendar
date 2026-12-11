@@ -368,6 +368,10 @@
   // The CSS family drawing each slot: the chosen font's family if the preview
   // has its web font, else the style's. overrides: {slot: {value, family}},
   // value the chosen font ("" for the style's) and family its data-family.
+  // Unlike the PDF, there is no per-string fallback to another face of the
+  // style: a title Prata lacks letters for (Classic, "Ćevapi") stays in Prata
+  // here, the browser filling in the missing glyphs, while the PDF draws it
+  // in the style's bold face.
   function effectiveFaces(styleFaces, overrides) {
     const faces = {};
     for (const slot of FONT_SLOTS) {
