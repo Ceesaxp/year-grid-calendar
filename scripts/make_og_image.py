@@ -1,16 +1,24 @@
-"""Make web/static/og-image.png, the 1200x630 social preview image.
+"""Make the 1200x630 social preview images.
 
-Renders the default year in the clear style with a few sample events, then
-places the sheet, with a soft shadow, on the site's wall colour. PyMuPDF is a
-one-off tool here, not a project dependency; the rest comes from the project
-environment, as the default year is web.app's:
+Renders a year in the clear style with a few sample events, then places the
+sheet, with a soft shadow, on the site's wall colour. PyMuPDF comes from the
+build-only "ogimage" dependency group (also in dev); the rest comes from the
+project environment, as the default year is web.app's.
 
-    uv run --with pymupdf \\
-        python scripts/make_og_image.py [--fonts-dir DIR] [--year YEAR] [--out PATH]
+The image build (Dockerfile.do, ogimage stage) writes og-image-<year>.png for
+the default year and the next into web/static/, and the page links the one
+for its default year:
+
+    uv run python scripts/make_og_image.py --out-dir web/static [--years Y ...]
+
+--years defaults to the default year and the next. Without --out-dir it writes
+the single generic fallback, web/static/og-image.png, which is committed:
+
+    uv run python scripts/make_og_image.py [--year YEAR] [--out PATH]
 
 Fonts come from --fonts-dir, else $YGC_FONTS_DIR, else the repo's fonts/.
 The script refuses to run if PT Sans is missing rather than fall back to
-Helvetica. It writes only the --out file.
+Helvetica. It writes only the files named above.
 """
 
 import argparse
@@ -27,7 +35,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
 import calendar_core  # noqa: E402
-from web.app import default_year  # noqa: E402
+from web.app import default_year, og_image_name  # noqa: E402
 
 WIDTH, HEIGHT = 1200, 630
 WALL = (0xE3 / 255, 0xE4 / 255, 0xE0 / 255)
@@ -84,19 +92,35 @@ def compose(calendar_pdf: bytes) -> bytes:
     return pixmap.tobytes("png")
 
 
+def write_png(year: int, out: Path) -> None:
+    png = compose(render_calendar(year))
+    out.write_bytes(png)
+    print(f"wrote {out} ({len(png) // 1024} KB, {WIDTH}x{HEIGHT}, year {year})")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--fonts-dir", type=Path,
                         default=os.environ.get("YGC_FONTS_DIR") or ROOT / "fonts")
-    parser.add_argument("--year", type=int,
-                        default=default_year(datetime.now(timezone.utc).date()))
-    parser.add_argument("--out", type=Path, default=ROOT / "web/static/og-image.png")
+    this_year = default_year(datetime.now(timezone.utc).date())
+    parser.add_argument("--year", type=int, default=this_year,
+                        help="the generic image's year (default: the default year)")
+    parser.add_argument("--out", type=Path, default=ROOT / "web/static/og-image.png",
+                        help="the generic image's path")
+    parser.add_argument("--out-dir", type=Path,
+                        help="write og-image-<year>.png here for each of --years")
+    parser.add_argument("--years", type=int, nargs="+",
+                        default=[this_year, this_year + 1],
+                        help="years for --out-dir (default: the default year and the next)")
     args = parser.parse_args(argv)
 
     calendar_core.FONT_PATHS[:] = [Path(args.fonts_dir)]
-    png = compose(render_calendar(args.year))
-    args.out.write_bytes(png)
-    print(f"wrote {args.out} ({len(png) // 1024} KB, {WIDTH}x{HEIGHT}, year {args.year})")
+    if args.out_dir is None:
+        write_png(args.year, args.out)
+        return 0
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    for year in args.years:
+        write_png(year, args.out_dir / og_image_name(year))
     return 0
 
 
