@@ -35,9 +35,14 @@ events.txt
 doc/*
 
 # Development files
+# (pyproject.toml and uv.lock are NOT ignored: images install from uv.lock.
+#  .python-version is ignored so uv uses the image's Python.)
 .python-version
-pyproject.toml
-uv.lock
+.claude/
+.do/
+scripts/
+tests/
+fonts/*.ttf
 
 # OS files
 .DS_Store

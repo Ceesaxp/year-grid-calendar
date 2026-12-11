@@ -35,10 +35,30 @@ This application generates PDF calendars based on user input. While the function
 
 ### 2. Rate Limiting
 
-**Per IP Address:**
-- 10 requests per 60 seconds on `/generate` endpoint
-- Automatic cleanup of old request records
-- 429 status code when exceeded
+**Per client address, `POST /generate` only:**
+- 10 requests per 60-second sliding window by default
+  (`RATE_LIMIT_REQUESTS`, `RATE_LIMIT_WINDOW` environment variables)
+- Keyed on the ASGI client host. Behind a reverse proxy this is only the real
+  visitor address when uvicorn trusts that proxy (`FORWARDED_ALLOW_IPS`);
+  otherwise every visitor shares the proxy's address
+- Rejected requests are not counted, so waiting out the window always works
+- Over the limit: `429 Too Many Requests` with a JSON `detail` message and a
+  `Retry-After` header (seconds until the oldest counted request expires)
+- Bounded memory: an address is forgotten as soon as its window is empty, and
+  at most `RATE_LIMIT_MAX_TRACKED_IPS` (default 10,000) addresses are tracked;
+  past that the least recently active addresses are dropped
+- State is in-process: each worker process/replica counts separately
+
+**Render concurrency:**
+- PDF rendering runs in a worker thread, so it never blocks the event loop
+  (health checks and other requests stay responsive)
+- At most `MAX_CONCURRENT_RENDERS` (default 2) renders run at once; further
+  requests wait for a free slot
+- At most `MAX_QUEUED_RENDERS` (default 8) requests may wait. Beyond that
+  (more than `MAX_CONCURRENT_RENDERS + MAX_QUEUED_RENDERS` rendering or
+  waiting) the server answers `503 Service Unavailable` with `Retry-After: 5`
+  and the detail "Server busy, please retry shortly", so a burst cannot pile
+  up unbounded waiting requests in memory
 
 **Why:**
 - Prevents abuse/DoS
@@ -48,34 +68,66 @@ This application generates PDF calendars based on user input. While the function
 ### 3. File Upload Security
 
 **Checks:**
-- ✅ File size limit (1MB)
+- ✅ Request size cap enforced before the body is parsed:
+  `MAX_REQUEST_BYTES` (default 1 MB + 64 KB). A larger `Content-Length` is
+  refused with `413` before the app runs; bodies without a length (chunked)
+  are counted as they stream in and refused with `413` once over the cap.
+  Every `413` carries `Connection: close`, so the server drops the connection
+  instead of reading and discarding the rest of an endless body
+- ✅ The Caddy reverse proxy also caps request bodies at 1100 KB, in line
+  with `MAX_REQUEST_BYTES` (defence in depth)
+- ✅ Events file size limit (1 MB), checked again after parsing (`400`)
 - ✅ Extension validation (.txt only)
-- ✅ UTF-8 encoding validation
+- ✅ UTF-8 encoding validation (`400` otherwise)
 - ✅ Filename sanitization
 - ✅ Path traversal prevention
-- ✅ Temporary file cleanup
+- ✅ Events longer than 200 characters are truncated at parse time
 
 **Safe Handling:**
-- Files saved to temp directory with random names
-- Automatic cleanup after processing
+- The application creates no temporary files: the upload is decoded and
+  parsed in memory, and the PDF is rendered into memory and returned directly
+- The multipart parser (Starlette) may spool a large upload to its own
+  temporary file while parsing; the request size cap bounds that, and FastAPI
+  closes (and so deletes) it when the request finishes
 - No user-controlled file paths
 - No arbitrary file execution
 
 ### 4. Security Headers
 
-Applied to all responses:
+Applied by middleware to every HTTP response, including static files, errors,
+`413` and `429`:
 ```
 X-Content-Type-Options: nosniff
 X-Frame-Options: DENY
-X-XSS-Protection: 1; mode=block
 Referrer-Policy: strict-origin-when-cross-origin
+X-XSS-Protection: 0
+Permissions-Policy: camera=(), microphone=(), geolocation=()
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+```
+Over HTTPS (as seen by the app) it also sends:
+```
+Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
 **Purpose:**
 - Prevent MIME sniffing attacks
-- Prevent clickjacking
-- Enable browser XSS protection
+- Prevent clickjacking (`X-Frame-Options`, `frame-ancestors`)
+- Restrict scripts to same-origin files: the page has no inline JavaScript
+  (the client code is `/static/app.js`; the only inline `<script>` is the
+  non-executable JSON-LD data block)
+- Disable the legacy browser XSS auditor (`X-XSS-Protection: 0`), which is
+  deprecated and could itself be abused; CSP replaces it
+- Deny camera, microphone and geolocation access
 - Control referrer information
+
+**API docs disabled:** FastAPI's `/docs`, `/redoc` and `/openapi.json` are
+turned off (they return `404`). They are not needed publicly, and their CDN
+and inline scripts would be blocked by this Content-Security-Policy.
+
+**Limitation:** a truly unhandled exception is answered by Starlette's
+outermost error handler, outside this middleware, so that bare `500` carries
+no security headers. Errors raised as `HTTPException` (including the
+handler's own `500`) do carry them.
 
 ### 5. Dependency Security
 
@@ -93,25 +145,35 @@ Referrer-Policy: strict-origin-when-cross-origin
 ### 6. Container Security
 
 **Docker Best Practices:**
-- ✅ Non-root user (`appuser`)
-- ✅ Slim base image (minimal attack surface)
-- ✅ No unnecessary packages
-- ✅ Read-only font mounts
-- ✅ Health checks for monitoring
+- ✅ Non-root user (`appuser`, uid 1000); application files root-owned
+- ✅ Multi-stage builds on Alpine (`Dockerfile.do`) / Debian slim (`web/Dockerfile`); no uv or build tools at runtime
+- ✅ Runtime dependencies installed from `uv.lock` (`uv sync --frozen --no-dev`); pinned uv binary
+- ✅ Fonts downloaded over HTTPS (`curl -fsSL`) from versioned URLs and verified against `fonts/SHA256SUMS`; a mismatch fails the build
+- ✅ App port 8080 bound to `127.0.0.1` in compose; reachable only through Caddy (2MB request body cap)
+- ✅ `FORWARDED_ALLOW_IPS=*` so per-IP rate limiting sees real client IPs. Safe only while the port is not public and the proxy overwrites `X-Forwarded-For`
+- ✅ Health checks for monitoring (note: `restart: unless-stopped` does not restart unhealthy containers; see DEPLOYMENT.md)
 
 ### 7. Logging and Monitoring
 
-**What's Logged:**
-- Calendar generation requests (year, title)
-- Font usage
-- Events file uploads (count only, not content)
-- Errors and exceptions
-- Rate limit violations
+**What's Logged (operational data only):**
+- Calendar generation requests: year, font names, number of events and the
+  title's length
+- Size of the generated PDF
+- Error types (the exception class name, not its message)
+- Number of skipped lines in an events file (line numbers at debug level)
+- Rate limit violations, with the client address that hit the limit
 
-**What's NOT Logged:**
-- Event file contents (privacy)
-- IP addresses in normal operation
+**What the application does NOT log:**
+- Title text
+- Event file contents, including unparseable lines (privacy)
+- Exception messages, which could echo user input
+- IP addresses of requests within the limit
 - User-identifiable information
+
+These statements cover the application's own logger. The ASGI server's
+access log (uvicorn, enabled by default) records the client address, method,
+path and status of every request; disable it (`--no-access-log`) if that is
+not wanted.
 
 ### 8. HTTPS/TLS
 

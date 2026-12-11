@@ -24,13 +24,36 @@ Local Machine → Build Image → Push to Docker Hub → Pull on Droplet → Run
 
 ```bash
 # From project root
-cd fonts && ./download_fonts.sh && cd ..
 ./scripts/deploy-do.sh
 ```
 
 This will:
 - Build an AMD64 image using `Dockerfile.do`
 - Push to Docker Hub as `$DOCKERHUB_USER/year-grid-calendar:latest`
+
+The image build:
+- downloads the fonts with `fonts/download_fonts.sh` and checks each TTF
+  against `fonts/SHA256SUMS`. The build fails if any hash does not match.
+  Local `fonts/*.ttf` files are not copied into the image.
+- installs exactly the runtime dependencies locked in `uv.lock`
+  (`uv sync --frozen --no-dev --no-install-project`, with a pinned uv binary
+  and the image's Python 3.12). The `dev` group (pytest, httpx) is not
+  installed. After changing dependencies, run `uv lock` and commit `uv.lock`.
+- runs as the non-root user `appuser` (uid 1000) and listens on port 8080.
+
+`web/Dockerfile` is a Debian-slim variant built the same way
+(`docker build -f web/Dockerfile .`).
+
+### Updating font checksums
+
+When you change a font URL or the list of installed fonts:
+
+1. Download the pinned archive into a scratch directory, extract it, and run
+   `sha256sum` (or `shasum -a 256`) on each TTF the script installs. Use the
+   installed file name (e.g. `SourceSansPro-Regular.ttf`).
+2. Update `fonts/SHA256SUMS`. Where upstream publishes hashes, compare against them.
+3. Confirm with a scratch copy:
+   `tmp=$(mktemp -d) && cp fonts/download_fonts.sh fonts/SHA256SUMS "$tmp/" && sh "$tmp/download_fonts.sh"`
 
 ### 2. Deploy on Droplet
 
@@ -50,26 +73,31 @@ docker pull $DOCKERHUB_USER/year-grid-calendar:latest
 docker run -d \
   --name year-grid-calendar \
   --restart unless-stopped \
-  --network proxy_net \
+  --network shared_net \
   -e TZ=UTC \
   $DOCKERHUB_USER/year-grid-calendar:latest
 ```
 
+Do not publish port 8080 on a public interface (`-p 8080:8080`). If you need
+it on the host, bind to loopback: `-p 127.0.0.1:8080:8080`.
+
 ### 3. Configure Caddy
 
-Add to your Caddyfile:
+Add to your Caddyfile (see `Caddyfile` in the repo):
 
 ```
 year-grid.yourdomain.com {
+    request_body {
+        max_size 2MB
+    }
     reverse_proxy year-grid-calendar:8080
     encode gzip zstd
-    
-    header {
-        X-Frame-Options "DENY"
-        X-Content-Type-Options "nosniff"
-    }
 }
 ```
+
+Do not add `X-Frame-Options`, `X-Content-Type-Options` or `Referrer-Policy`
+headers in Caddy: the app sets its own security headers, and duplicates would
+conflict.
 
 Reload Caddy:
 
@@ -86,10 +114,11 @@ year-grid-calendar/
 │   └── calendar_core.py      # Core calendar generation logic
 ├── web/
 │   ├── app.py                # FastAPI web application
-│   ├── Dockerfile            # Local development container
+│   ├── Dockerfile            # Debian-slim image (same build as Dockerfile.do)
 │   └── static/               # Static assets (icons, manifest)
 ├── fonts/
-│   └── download_fonts.sh     # Font download script
+│   ├── download_fonts.sh     # Font download + SHA-256 verification
+│   └── SHA256SUMS            # Expected hashes of the installed TTFs
 ├── scripts/
 │   ├── deploy-do.sh          # Build and push to Docker Hub
 │   └── deploy.sh             # Local docker-compose deployment
@@ -101,7 +130,7 @@ year-grid-calendar/
 
 ## Docker Compose Configuration
 
-Example `docker-compose.yml` for the droplet:
+Example `docker-compose.yml` for the droplet (see the repo's file):
 
 ```yaml
 services:
@@ -109,10 +138,13 @@ services:
     image: docker.io/yourusername/year-grid-calendar:latest
     container_name: year-grid-calendar
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"   # loopback only; Caddy uses shared_net
     networks:
-      - proxy_net
+      - shared_net
     environment:
       - TZ=UTC
+      - FORWARDED_ALLOW_IPS=*
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
       interval: 30s
@@ -121,9 +153,43 @@ services:
       start_period: 40s
 
 networks:
-  proxy_net:
+  shared_net:
     external: true
 ```
+
+### Client IP behind the proxy
+
+The app rate-limits per client IP. uvicorn trusts `X-Forwarded-For` only from
+the addresses in `FORWARDED_ALLOW_IPS` (default `127.0.0.1`). Without it, every
+request behind Caddy or DO's load balancer looks like it comes from the proxy,
+and all clients share one rate-limit bucket. The images, `docker-compose.yml`
+and `.do/*.yaml` set `FORWARDED_ALLOW_IPS=*`.
+
+With `*`, uvicorn takes the leftmost `X-Forwarded-For` entry as the client IP.
+That is safe only when:
+
+1. port 8080 is not reachable except through the proxy (compose binds
+   `127.0.0.1`; on DO only the load balancer reaches the container), and
+2. the proxy replaces any client-supplied `X-Forwarded-For`. Caddy does this
+   by default (no `trusted_proxies` configured). DO App Platform's load
+   balancer behaviour here has not been verified. If it appends to a
+   client-supplied header, clients can choose their own rate-limit key.
+
+If you know the proxy's address or subnet (for example the `shared_net`
+subnet), set `FORWARDED_ALLOW_IPS` to it instead of `*`.
+
+### Restarting unhealthy containers
+
+`restart: unless-stopped` restarts the container only when its process exits.
+Docker does not restart a container whose healthcheck reports `unhealthy`; it
+only marks it. Options:
+
+- run an autoheal sidecar (for example `willfarrell/autoheal`) that restarts
+  containers labelled `autoheal=true` when they become unhealthy,
+- a cron job or systemd timer that restarts the container when
+  `docker inspect -f '{{.State.Health.Status}}' year-grid-calendar` prints
+  `unhealthy`,
+- external uptime monitoring on `/health` that alerts you.
 
 ## Updating the Application
 
@@ -186,7 +252,7 @@ netstat -tlnp | grep 8080
 
 ```bash
 # Verify container is on shared network
-docker network inspect proxy_net
+docker network inspect shared_net
 
 # Check Caddy logs
 docker logs caddy
@@ -206,7 +272,10 @@ docker buildx build --platform linux/amd64 -f Dockerfile.do -t youruser/year-gri
 
 ### Font Issues
 
-Fonts are bundled in the image. If issues occur:
+Fonts are downloaded and verified against `fonts/SHA256SUMS` at build time.
+A checksum mismatch fails the build (`Font checksum verification FAILED`); it
+means the upstream file changed or the download was tampered with. Do not
+just update the hash: find out why it changed first. If fonts are missing at runtime:
 
 ```bash
 # Check fonts in container
@@ -216,14 +285,13 @@ docker exec year-grid-calendar ls -la /app/fonts/
 ## Security Considerations
 
 ### Container Security
-- Runs as non-root user (`appuser`)
-- Alpine-based minimal image (~113MB)
-- No unnecessary packages
+- Runs as non-root user (`appuser`); application files are root-owned
+- Alpine-based minimal image; no uv or build tools in the runtime stage
+- Dependencies pinned by `uv.lock`; fonts verified by SHA-256
 
 ### Network Security
-- Container not exposed directly to internet
-- Access only via Caddy reverse proxy
-- Caddy handles HTTPS/TLS automatically
+- Container port bound to `127.0.0.1` only; access via Caddy reverse proxy
+- Caddy caps request bodies at 2MB and handles HTTPS/TLS automatically
 
 ### Rate Limiting
 Built into the application (10 requests per 60 seconds per IP).
@@ -244,10 +312,9 @@ For high traffic, increase container replicas behind a load balancer.
 
 ### Pre-Deployment
 
-- [ ] Fonts downloaded (`cd fonts && ./download_fonts.sh`)
+- [ ] `uv.lock` committed and up to date (`uv lock --check`)
 - [ ] Docker Hub credentials configured
-- [ ] `Dockerfile.do` uses correct CMD (`python -m uvicorn`)
-- [ ] Test build locally works
+- [ ] Test build locally works (fonts verify, `/health` returns 200)
 
 ### Deployment
 

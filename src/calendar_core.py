@@ -1,9 +1,12 @@
 """Core calendar generation logic for year grid calendar."""
 
+import logging
 import re
+import threading
+from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from reportlab.lib.colors import Color, black, red
 from reportlab.lib.pagesizes import A1
@@ -11,6 +14,8 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
+
+logger = logging.getLogger(__name__)
 
 # Font search paths
 FONT_PATHS = [
@@ -34,8 +39,6 @@ STANDARD_FONTS = {
     "Times-Bold",
     "Times-Italic",
     "Times-BoldItalic",
-    "Courier-Oblique",
-    "Helvetica-Oblique",
 }
 
 
@@ -46,8 +49,13 @@ def find_font(font_name: str) -> str | None:
         font_name: Font name with or without .ttf/.ttc extension
 
     Returns:
-        Full path to font file if found, None otherwise
+        Full path to font file if found, None otherwise (including for names
+        that are absolute or contain a path separator, which could otherwise
+        escape FONT_PATHS)
     """
+    if "/" in font_name or "\\" in font_name or Path(font_name).is_absolute():
+        return None
+
     # If no extension provided, try both .ttf and .ttc
     if not (font_name.endswith(".ttf") or font_name.endswith(".ttc")):
         extensions = [".ttf", ".ttc"]
@@ -63,46 +71,81 @@ def find_font(font_name: str) -> str | None:
     return None
 
 
-def register_font(font_name: str, font_file: str, fallback: str) -> str:
-    """Register a font or return fallback.
+# Resolved font file path -> registered ReportLab font name, or None if the
+# file failed to load. Each TTF is parsed at most once per process; guarded by
+# _REGISTER_LOCK for thread safety.
+_REGISTERED_FONTS: dict[str, str | None] = {}
+_REGISTER_LOCK = threading.Lock()
+
+# Registered TTFonts are shared process-wide. Their parser keeps a mutable
+# read cursor that c.save() moves while subsetting glyphs (TTFontFile.makeSubset),
+# so saves must be serialized. Drawing (stringWidth/splitString) only reads
+# precomputed tables and per-document state, so it may run concurrently.
+_SAVE_LOCK = threading.Lock()
+
+
+def _unique_font_name(font_path: Path) -> str:
+    """Font name for a file: its stem, suffixed if the name is already taken."""
+    taken = STANDARD_FONTS | set(pdfmetrics.getRegisteredFontNames())
+    taken |= {n for n in _REGISTERED_FONTS.values() if n}
+    name, n = font_path.stem, 1
+    while name in taken:
+        n += 1
+        name = f"{font_path.stem}-{n}"
+    return name
+
+
+def register_font(font_file: str, fallback: str) -> str:
+    """Register a font once per process and return its ReportLab name.
 
     Args:
-        font_name: Internal name for the font
         font_file: Font filename to search for (or standard font name)
-        fallback: Fallback font name if not found
+        fallback: Font name returned if the file is not found or fails to load
 
     Returns:
-        Registered font name or fallback
+        Standard font name as given, the registered name unique to the
+        resolved font file (e.g. "NotoSans-Regular"), or fallback
     """
-    # Check if it's a standard PDF font
     if font_file in STANDARD_FONTS:
-        print(f"Using standard font: {font_file}")
         return font_file
 
-    font_path = find_font(font_file)
-    if font_path:
-        try:
-            # For .ttc files, try with subfontIndex
-            if font_path.endswith(".ttc"):
-                # Try to register with subfontIndex=0 (first font in collection)
-                pdfmetrics.registerFont(TTFont(font_name, font_path, subfontIndex=0))
-            else:
-                pdfmetrics.registerFont(TTFont(font_name, font_path))
-            print(f"Registered font: {font_file} from {font_path}")
-            return font_name
-        except Exception as e:
-            print(f"Failed to register {font_file}: {e}")
-            return fallback
-    else:
-        print(f"Font not found: {font_file}")
+    found = find_font(font_file)
+    if not found:
+        logger.warning("Font not found: %s", font_file)
         return fallback
+    font_path = Path(found).resolve()
+
+    with _REGISTER_LOCK:
+        key = str(font_path)
+        if key in _REGISTERED_FONTS:
+            return _REGISTERED_FONTS[key] or fallback
+        name = _unique_font_name(font_path)
+        try:
+            # For .ttc collections use the first font in the collection
+            if font_path.suffix == ".ttc":
+                pdfmetrics.registerFont(TTFont(name, key, subfontIndex=0))
+            else:
+                pdfmetrics.registerFont(TTFont(name, key))
+        except Exception as e:
+            _REGISTERED_FONTS[key] = None  # don't re-parse a broken file
+            logger.warning("Failed to register font %s: %s", font_file, e)
+            return fallback
+        _REGISTERED_FONTS[key] = name
+        logger.info("Registered font %s from %s", name, key)
+        return name
 
 
-# Default fonts - will be overridden by command-line args
-MONO_FONT = "Courier"
-MONO_BOLD = "Courier-Bold"
-MONO_ITALIC = "Courier-Oblique"
-TITLE_FONT = "Courier-Bold"
+@dataclass(frozen=True)
+class FontSet:
+    """Registered ReportLab font names used to render one calendar."""
+
+    regular: str
+    bold: str
+    italic: str
+    title: str
+
+
+DEFAULT_FONTS = FontSet("Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-Bold")
 
 
 # Page setup - A1 Landscape
@@ -129,6 +172,10 @@ GRID_Y = MARGIN
 DIMMED_RED = Color(0.7, 0.3, 0.3)  # Dimmed bold red for next year's weekends
 GRAY_50 = Color(0.5, 0.5, 0.5)  # 50% gray for next year's weekdays
 
+# Event text
+MAX_EVENT_LENGTH = 200  # characters kept per event at parse time
+ELLIPSIS = "…"
+
 # Month labels
 MONTH_LABELS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"]
 
@@ -143,6 +190,15 @@ def is_weekend(d: date) -> bool:
     return d.weekday() >= 5
 
 
+def is_valid_month_day(month: int, day: int) -> bool:
+    """True if (month, day) is a real calendar day in a leap year (29 Feb ok)."""
+    try:
+        date(2000, month, day)  # 2000 is a leap year
+    except ValueError:
+        return False
+    return True
+
+
 def parse_events_file(filepath: str, year: int) -> dict[tuple[int, int], str]:
     """Parse events file and return dictionary of events by (month, day).
 
@@ -153,10 +209,24 @@ def parse_events_file(filepath: str, year: int) -> dict[tuple[int, int], str]:
     Returns:
         Dictionary mapping (month, day) tuples to event descriptions
     """
-    events: dict[tuple[int, int], str] = {}
-
     if not filepath or not Path(filepath).exists():
-        return events
+        return {}
+
+    with open(filepath, "r", encoding="utf-8") as f:
+        return parse_events_text(f.read(), year)
+
+
+def parse_events_text(text: str, year: int) -> dict[tuple[int, int], str]:
+    """Parse events text and return dictionary of events by (month, day).
+
+    Args:
+        text: Events file contents (format: DDMMM  Event description)
+        year: Year for the calendar
+
+    Returns:
+        Dictionary mapping (month, day) tuples to event descriptions
+    """
+    events: dict[tuple[int, int], str] = {}
 
     # Month name to number mapping
     month_map = {
@@ -174,29 +244,33 @@ def parse_events_file(filepath: str, year: int) -> dict[tuple[int, int], str]:
         "dec": 12,
     }
 
-    with open(filepath, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
+    # Never log line contents: event text is private (see doc/SECURITY.md).
+    skipped = 0
+    for line_no, line in enumerate(text.split("\n"), start=1):
+        line = line.strip()
 
-            # Skip empty lines and comments
-            if not line or line.startswith("#"):
+        # Skip empty lines and comments
+        if not line or line.startswith("#"):
+            continue
+
+        # Parse format: DDMMM  Event description
+        # Match: 2 digits, 3 letters, whitespace, then event text
+        match = re.match(r"^(\d{2})([a-zA-Z]{3})\s+(.+)$", line)
+        if match:
+            day_str, month_str, event_text = match.groups()
+            day = int(day_str)
+            month = month_map.get(month_str.lower())
+
+            if month and is_valid_month_day(month, day):
+                events[(month, day)] = event_text[:MAX_EVENT_LENGTH]
                 continue
+            logger.debug("Events line %d: invalid date", line_no)
+        else:
+            logger.debug("Events line %d: unparseable", line_no)
+        skipped += 1
 
-            # Parse format: DDMMM  Event description
-            # Match: 2 digits, 3 letters, whitespace, then event text
-            match = re.match(r"^(\d{2})([a-zA-Z]{3})\s+(.+)$", line)
-            if match:
-                day_str, month_str, event_text = match.groups()
-                day = int(day_str)
-                month = month_map.get(month_str.lower())
-
-                if month and 1 <= day <= 31:
-                    events[(month, day)] = event_text
-                else:
-                    print(f"Warning: Invalid date in events file: {line}")
-            else:
-                print(f"Warning: Could not parse line in events file: {line}")
-
+    if skipped:
+        logger.warning("Events: %d lines skipped", skipped)
     return events
 
 
@@ -252,6 +326,36 @@ def generate_calendar_cells(year: int, events: dict[tuple[int, int], str]) -> li
     return cells
 
 
+def fit_text(text: str, font: str, size: float, max_width: float) -> str:
+    """Return text, or its longest prefix plus an ellipsis, fitting max_width.
+
+    Text longer than MAX_EVENT_LENGTH characters is always truncated, even if
+    it would fit by width (zero-width glyphs measure 0), so the result has at
+    most MAX_EVENT_LENGTH + 1 characters and the cost is
+    O(MAX_EVENT_LENGTH * log MAX_EVENT_LENGTH) whatever len(text) is.
+    Returns "" if not even the ellipsis fits.
+    """
+
+    def width(s: str) -> float:
+        return pdfmetrics.stringWidth(s, font, size)
+
+    capped = text[:MAX_EVENT_LENGTH]
+    if len(capped) == len(text) and width(text) <= max_width:
+        return text
+    if width(ELLIPSIS) > max_width:
+        return ""
+
+    # Binary search for the longest prefix with width(prefix + ellipsis) fitting.
+    lo, hi = 0, len(capped)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if width(capped[:mid] + ELLIPSIS) <= max_width:
+            lo = mid
+        else:
+            hi = mid - 1
+    return capped[:lo] + ELLIPSIS
+
+
 def draw_cell(
     c: canvas.Canvas,
     x: float,
@@ -261,6 +365,7 @@ def draw_cell(
     date_obj: date,
     is_gray: bool,
     event: str | None,
+    fonts: FontSet = DEFAULT_FONTS,
 ):
     """Draw a single cell."""
     # Draw cell border
@@ -275,9 +380,9 @@ def draw_cell(
 
     elif cell_type == "month":
         # Month label - large centered letter
-        c.setFont(MONO_BOLD, 48)
+        c.setFont(fonts.bold, 48)
         c.setFillColor(GRAY_50 if is_gray else black)
-        text_width = c.stringWidth(value, MONO_BOLD, 48)
+        text_width = c.stringWidth(value, fonts.bold, 48)
         text_x = x + (CELL_WIDTH - text_width) / 2
         text_y = y + CELL_HEIGHT / 2 - 16
         c.drawString(text_x, text_y, value)
@@ -293,8 +398,8 @@ def draw_cell(
         font_size = 42
 
         # Calculate centered positions for each line
-        text_width1 = c.stringWidth(line1, MONO_FONT, font_size)
-        text_width2 = c.stringWidth(line2, MONO_BOLD, font_size)
+        text_width1 = c.stringWidth(line1, fonts.regular, font_size)
+        text_width2 = c.stringWidth(line2, fonts.bold, font_size)
 
         text_x1 = x + (CELL_WIDTH - text_width1) / 2
         text_x2 = x + (CELL_WIDTH - text_width2) / 2
@@ -310,11 +415,11 @@ def draw_cell(
         text_y2 = start_y - font_size * 2 - line_spacing  # Bottom line
 
         # Draw first line (regular)
-        c.setFont(MONO_FONT, font_size)
+        c.setFont(fonts.regular, font_size)
         c.drawString(text_x1, text_y1, line1)
 
         # Draw second line (bold)
-        c.setFont(MONO_BOLD, font_size)
+        c.setFont(fonts.bold, font_size)
         c.drawString(text_x2, text_y2, line2)
 
     elif cell_type == "day":
@@ -327,17 +432,17 @@ def draw_cell(
         if is_gray:
             if weekend:
                 text_color = DIMMED_RED
-                font = MONO_BOLD
+                font = fonts.bold
             else:
                 text_color = GRAY_50
-                font = MONO_FONT
+                font = fonts.regular
         else:
             if weekend:
                 text_color = red
-                font = MONO_BOLD
+                font = fonts.bold
             else:
                 text_color = black
-                font = MONO_FONT
+                font = fonts.regular
 
         c.setFillColor(text_color)
 
@@ -354,24 +459,18 @@ def draw_cell(
         event_y = line_y - 6 * mm
         if event:
             # Draw event text (truncate if too long)
-            c.setFont(MONO_ITALIC, 7)
+            c.setFont(fonts.italic, 7)
             c.setFillColor(black if not is_gray else GRAY_50)
             # Truncate event to fit cell width
             max_width = CELL_WIDTH - 2 * padding
-            truncated_event = event
-            while (
-                c.stringWidth(truncated_event, MONO_ITALIC, 7) > max_width
-                and len(truncated_event) > 0
-            ):
-                truncated_event = truncated_event[:-1]
-            if len(truncated_event) < len(event):
-                truncated_event = truncated_event[:-1] + "…"
-            c.drawString(x + padding, event_y, truncated_event)
+            c.drawString(
+                x + padding, event_y, fit_text(event, fonts.italic, 7, max_width)
+            )
 
         # Bullet points (always 3, below event line)
         bullet_color = GRAY_50
         c.setFillColor(bullet_color)
-        c.setFont(MONO_FONT, 14)
+        c.setFont(fonts.regular, 14)
 
         bullet_y_start = event_y - 6 * mm
         bullet_spacing = 6 * mm
@@ -382,22 +481,26 @@ def draw_cell(
 
 
 def create_calendar_pdf(
-    filename: str, year: int, title: str, events: dict[tuple[int, int], str]
-):
+    output: str | BinaryIO,
+    year: int,
+    title: str,
+    events: dict[tuple[int, int], str],
+    fonts: FontSet = DEFAULT_FONTS,
+) -> None:
     """Create the calendar PDF.
 
     Args:
-        filename: Output PDF filename
+        output: Output PDF path, or a writable binary file-like object
         year: Year to generate calendar for
         title: Title text to display
         events: Dictionary of events by (month, day)
+        fonts: Registered fonts to render with
     """
-    print(f"Generating calendar: year={year}, title='{title}'")
-    c: canvas.Canvas = canvas.Canvas(filename, pagesize=(PAGE_WIDTH, PAGE_HEIGHT))
+    c: canvas.Canvas = canvas.Canvas(output, pagesize=(PAGE_WIDTH, PAGE_HEIGHT))
 
     # Draw title area
     title_y = GRID_Y + GRID_HEIGHT + 10 * mm
-    c.setFont(TITLE_FONT, 72)
+    c.setFont(fonts.title, 72)
     c.setFillColor(black)
     c.drawString(MARGIN, title_y, title)
 
@@ -415,29 +518,26 @@ def create_calendar_pdf(
         x = GRID_X + col * CELL_WIDTH + BORDER
         y = GRID_Y + GRID_HEIGHT - (row + 1) * CELL_HEIGHT - BORDER
 
-        draw_cell(c, x, y, cell_type, value, date_obj, is_gray, event)
+        draw_cell(c, x, y, cell_type, value, date_obj, is_gray, event, fonts)
 
         col += 1
         if col >= COLS:
             col = 0
             row += 1
 
-    c.save()
-    print(f"✅ Created {filename}")
-    print(f"   Title: '{title}'")
-    print(f"   Year: {year}")
-    print(f"   Events: {len(events)}")
-    print(f"   Page size: {PAGE_WIDTH/mm:.0f} x {PAGE_HEIGHT/mm:.0f} mm (A1 landscape)")
-    print(f"   Grid size: {GRID_WIDTH/mm:.0f} x {GRID_HEIGHT/mm:.0f} mm")
-    print(f"   Cells: {len(cells)}")
+    with _SAVE_LOCK:  # see _SAVE_LOCK: font subsetting mutates shared faces
+        c.save()
+    logger.debug(
+        "Rendered calendar: year=%d events=%d cells=%d", year, len(events), len(cells)
+    )
 
 
 def setup_fonts(
     font: str = "Helvetica",
     bold_font: str = "Helvetica-Bold",
     title_font: str | None = None,
-):
-    """Setup and register fonts for calendar generation.
+) -> FontSet:
+    """Register fonts for calendar generation. Mutates no module state.
 
     Args:
         font: Regular font name or filename
@@ -445,12 +545,10 @@ def setup_fonts(
         title_font: Title font name or filename (defaults to bold_font)
 
     Returns:
-        Tuple of (regular_font, bold_font, italic_font, title_font)
+        FontSet of registered ReportLab font names
     """
-    global MONO_FONT, MONO_BOLD, MONO_ITALIC, TITLE_FONT
-
-    MONO_FONT = register_font("RegularFont", font, "Courier")
-    MONO_BOLD = register_font("BoldFont", bold_font, "Courier-Bold")
+    regular = register_font(font, "Courier")
+    bold = register_font(bold_font, "Courier-Bold")
 
     # Try to find italic variant
     italic_font = font.replace("-Regular", "-Italic").replace("Regular", "Italic")
@@ -461,10 +559,10 @@ def setup_fonts(
             italic_font = "Courier-Oblique"
         else:
             italic_font = font
-    MONO_ITALIC = register_font("ItalicFont", italic_font, "Courier-Oblique")
+    italic = register_font(italic_font, "Courier-Oblique")
 
     # Use bold font for title if title-font not specified
     title_font_file = title_font if title_font else bold_font
-    TITLE_FONT = register_font("TitleFont", title_font_file, "Courier-Bold")
+    title = register_font(title_font_file, "Courier-Bold")
 
-    return MONO_FONT, MONO_BOLD, MONO_ITALIC, TITLE_FONT
+    return FontSet(regular, bold, italic, title)

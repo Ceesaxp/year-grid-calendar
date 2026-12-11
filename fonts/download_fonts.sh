@@ -12,25 +12,49 @@ echo "========================================================"
 echo ""
 
 # Create temporary directory
-TMP_DIR=$(mktemp -d)
-trap "rm -rf $TMP_DIR" EXIT
+TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/ygc-fonts.XXXXXX")
+trap '[ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ] && rm -rf "$TMP_DIR"' EXIT
 
-# Function to download and extract font
+# Fonts are staged here and only copied into $FONTS_DIR after verification
+STAGE_DIR="$TMP_DIR/staged"
+mkdir -p "$STAGE_DIR"
+
+# Verify staged fonts against the committed SHA256SUMS.
+# Uses sha256sum (Linux/BusyBox, recent macOS) or shasum -a 256 (macOS).
+verify_fonts() {
+    if [ ! -f "$FONTS_DIR/SHA256SUMS" ]; then
+        echo "❌ $FONTS_DIR/SHA256SUMS not found; refusing to install unverified fonts" >&2
+        return 1
+    fi
+    if command -v sha256sum >/dev/null 2>&1; then
+        (cd "$STAGE_DIR" && sha256sum -c "$FONTS_DIR/SHA256SUMS")
+    elif command -v shasum >/dev/null 2>&1; then
+        (cd "$STAGE_DIR" && shasum -a 256 -c "$FONTS_DIR/SHA256SUMS")
+    else
+        echo "❌ Neither sha256sum nor shasum is available" >&2
+        return 1
+    fi
+}
+
+# Function to download and extract font.
+# Optional 4th argument: subdirectory of the archive to search, for archives
+# that ship several builds of the same file name (keeps the choice deterministic).
 download_font() {
     local name=$1
     local url=$2
     local files=$3
+    local subdir=${4:-}
 
     echo "📦 Downloading $name..."
-    curl -L -o "$TMP_DIR/$name.zip" "$url"
+    curl -fsSL -o "$TMP_DIR/$name.zip" "$url"
     unzip -q "$TMP_DIR/$name.zip" -d "$TMP_DIR/$name"
 
     # Copy TTF files
     for file in $files; do
-        find "$TMP_DIR/$name" -name "$file" -exec cp {} "$FONTS_DIR/" \;
+        find "$TMP_DIR/$name/$subdir" -name "$file" -exec cp {} "$STAGE_DIR/" \;
     done
 
-    echo "✅ $name installed"
+    echo "✅ $name downloaded"
 }
 
 # 1. Noto Sans (Google) - Excellent Unicode support, includes Cyrillic
@@ -39,7 +63,8 @@ echo ""
 echo "1/5 Noto Sans - Universal coverage with Cyrillic support"
 download_font "NotoSans" \
     "https://github.com/notofonts/latin-greek-cyrillic/releases/download/NotoSans-v2.013/NotoSans-v2.013.zip" \
-    "NotoSans-Regular.ttf NotoSans-Bold.ttf NotoSans-Italic.ttf"
+    "NotoSans-Regular.ttf NotoSans-Bold.ttf NotoSans-Italic.ttf" \
+    "NotoSans/googlefonts/ttf"
 
 # 2. Inter (Rasmus Andersson) - Designed for screens, excellent legibility
 # License: OFL
@@ -62,7 +87,7 @@ download_font "Roboto" \
 echo ""
 echo "4/5 Montserrat - Elegant geometric design"
 download_font "Montserrat" \
-    "https://github.com/JulietaUla/Montserrat/archive/refs/heads/master.zip" \
+    "https://github.com/JulietaUla/Montserrat/archive/refs/tags/v9.000.zip" \
     "Montserrat-Regular.ttf Montserrat-Bold.ttf Montserrat-Italic.ttf"
 
 # 5. Source Sans Pro (Adobe) - Professional and versatile
@@ -74,15 +99,26 @@ download_font "SourceSansPro" \
     "SourceSans3-Regular.ttf SourceSans3-Bold.ttf SourceSans3-It.ttf"
 
 # Rename Source Sans files to simpler names
-if [ -f "SourceSans3-Regular.ttf" ]; then
-    mv SourceSans3-Regular.ttf SourceSansPro-Regular.ttf
-    mv SourceSans3-Bold.ttf SourceSansPro-Bold.ttf
-    mv SourceSans3-It.ttf SourceSansPro-Italic.ttf
+if [ -f "$STAGE_DIR/SourceSans3-Regular.ttf" ]; then
+    mv "$STAGE_DIR/SourceSans3-Regular.ttf" "$STAGE_DIR/SourceSansPro-Regular.ttf"
+    mv "$STAGE_DIR/SourceSans3-Bold.ttf" "$STAGE_DIR/SourceSansPro-Bold.ttf"
+    mv "$STAGE_DIR/SourceSans3-It.ttf" "$STAGE_DIR/SourceSansPro-Italic.ttf"
 fi
 
 echo ""
+echo "🔒 Verifying SHA-256 checksums..."
+if ! verify_fonts; then
+    echo "❌ Font checksum verification FAILED; nothing installed" >&2
+    exit 1
+fi
+# Install exactly the verified files listed in SHA256SUMS
+awk '{print $2}' "$FONTS_DIR/SHA256SUMS" | while read -r font; do
+    cp "$STAGE_DIR/$font" "$FONTS_DIR/"
+done
+
+echo ""
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "✅ All fonts downloaded successfully!"
+echo "✅ All fonts downloaded and verified!"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo ""
 echo "📁 Fonts installed in: $FONTS_DIR"

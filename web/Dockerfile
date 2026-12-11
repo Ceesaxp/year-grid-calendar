@@ -1,28 +1,57 @@
+# Debian-slim variant of Dockerfile.do. Build from the repository root:
+#   docker build -f web/Dockerfile -t year-grid-calendar .
+
+# Stage 1: Download fonts and verify them against fonts/SHA256SUMS
+FROM debian:bookworm-slim AS fonts
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates curl unzip && \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app/fonts
+COPY fonts/download_fonts.sh fonts/SHA256SUMS ./
+RUN sh ./download_fonts.sh
+
+# Stage 2: Install the locked runtime dependencies (no dev group) into a venv
+FROM python:3.12-slim AS deps
+
+COPY --from=ghcr.io/astral-sh/uv:0.13.14 /uv /bin/uv
+
+# Use the image's Python; never download one or honour .python-version
+ENV UV_PYTHON_DOWNLOADS=never \
+    UV_PYTHON=/usr/local/bin/python3.12 \
+    UV_PROJECT_ENVIRONMENT=/app/.venv \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy
+
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
+
+# Stage 3: Runtime (no uv, no build tools)
 FROM python:3.12-slim
 
 WORKDIR /app
 
-# Install system dependencies and fonts
-RUN apt-get update && apt-get install -y \
-    fonts-liberation \
-    fonts-dejavu-core \
-    fonts-freefont-ttf \
-    && rm -rf /var/lib/apt/lists/*
+COPY --from=deps /app/.venv /app/.venv
 
-# Copy source files
 COPY src/ /app/src/
 COPY web/ /app/web/
-COPY fonts/ /app/fonts/
+COPY --from=fonts /app/fonts/*.ttf /app/fonts/
 
-# Install Python dependencies
-RUN pip install --no-cache-dir \
-    reportlab \
-    fastapi \
-    uvicorn[standard] \
-    python-multipart
+# Non-root user; /app stays root-owned so the app cannot modify its own code
+RUN useradd --create-home --uid 1000 appuser
+USER appuser
 
-# Expose port
-EXPOSE 8000
+# FORWARDED_ALLOW_IPS="*" is acceptable ONLY because port 8080 must never be
+# published publicly and the reverse proxy in front sets X-Forwarded-For.
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    FORWARDED_ALLOW_IPS="*"
 
-# Run the web service
-CMD ["uvicorn", "web.app:app", "--host", "0.0.0.0", "--port", "8000"]
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')" || exit 1
+
+CMD ["uvicorn", "web.app:app", "--host", "0.0.0.0", "--port", "8080"]
