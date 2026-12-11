@@ -183,6 +183,10 @@ exits non-zero if a TTF listed in `fonts/SHA256SUMS` is missing from
 `web/static/fonts/` is gitignored. Its tests run only when the TTFs are in
 `fonts/` or in `$YGC_FONTS_DIR`.
 
+Without the built WOFF2s the page still works: the custom font options keep
+their `data-family`, but the browser cannot load those faces, so the live
+preview draws in `sans-serif`. Build them with the command above.
+
 ## Troubleshooting
 
 ### Import Errors
