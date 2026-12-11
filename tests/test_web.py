@@ -62,7 +62,7 @@ def test_should_return_pdf_attachment_for_valid_form(client):
     assert response.headers["content-type"] == "application/pdf"
     assert response.content.startswith(b"%PDF")
     assert response.headers["content-disposition"] == (
-        'attachment; filename="calendar_2027.pdf"'
+        'attachment; filename="calendar_2027_A1.pdf"'
     )
 
 
@@ -166,6 +166,108 @@ def test_should_set_hsts_over_https():
     assert response.headers["strict-transport-security"] == (
         "max-age=31536000; includeSubDomains"
     )
+
+
+# --- style and paper ----------------------------------------------------------
+
+
+@pytest.fixture
+def captured(monkeypatch):
+    calls = []
+
+    def fake_render(output, year, title, events, fonts=None, options=None):
+        calls.append(options)
+        output.write(b"%PDF-fake")
+
+    monkeypatch.setattr(web_app, "create_calendar_pdf", fake_render)
+    return calls
+
+
+def post(client, **data):
+    return client.post("/generate", data={"year": "2027", **data})
+
+
+def test_should_render_default_style_on_a1_when_only_year_posted(client, captured):
+    response = post(client)
+    assert response.status_code == 200
+    (options,) = captured
+    assert options.paper == "A1"
+    assert options.fonts == web_app.setup_style("clear")
+    assert response.headers["content-disposition"] == (
+        'attachment; filename="calendar_2027_A1.pdf"'
+    )
+
+
+@pytest.mark.parametrize("style", ["clear", "compact", "classic", "modern", "neutral"])
+def test_should_accept_each_named_style(client, captured, style):
+    assert post(client, style=style).status_code == 200
+    assert captured[0].fonts == web_app.setup_style(style)
+
+
+def test_should_reject_unknown_style_with_fixed_message(client, captured):
+    response = post(client, style="EVIL<b>STYLE-ZZQ")
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Unknown style; choose one of the listed styles."
+    assert "ZZQ" not in response.text
+    assert captured == []
+
+
+@pytest.mark.parametrize("paper", ["A1", "A2", "A3"])
+def test_should_accept_each_paper_and_name_the_download_for_it(client, captured, paper):
+    response = post(client, paper=paper)
+    assert response.status_code == 200
+    assert captured[0].paper == paper
+    assert response.headers["content-disposition"] == (
+        f'attachment; filename="calendar_2027_{paper}.pdf"'
+    )
+
+
+@pytest.mark.parametrize("paper", ["A4", "Letter", "a1", "A1 ", "../A1"])
+def test_should_reject_unknown_paper_with_fixed_message(client, captured, paper):
+    response = post(client, paper=paper)
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Unknown paper size; choose A1, A2 or A3."
+    assert captured == []
+
+
+def test_should_treat_blank_custom_fonts_as_style_defaults(client, captured):
+    response = post(client, style="classic", font="", bold_font="", title_font="")
+    assert response.status_code == 200
+    assert captured[0].fonts == web_app.setup_style("classic")
+
+
+def test_custom_font_overrides_only_its_face(client, captured):
+    response = post(client, style="classic", title_font="Times-Bold")
+    assert response.status_code == 200
+    style_fonts = web_app.setup_style("classic")
+    assert captured[0].fonts.title == "Times-Bold"
+    assert captured[0].fonts.regular == style_fonts.regular
+    assert captured[0].fonts.bold == style_fonts.bold
+
+
+def test_should_still_validate_custom_fonts_against_allowlist(client, captured):
+    response = post(client, bold_font="../../etc/passwd")
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Unknown bold font; choose one of the listed fonts."
+    assert captured == []
+
+
+def test_home_page_offers_style_and_paper_with_fonts_tucked_in_details(client):
+    html = client.get("/").text
+    style_select = re.search(r'<select id="style" name="style">(.*?)</select>', html, re.S)
+    assert style_select
+    values = re.findall(r'<option value="([^"]*)"', style_select[1])
+    assert values == ["clear", "compact", "classic", "modern", "neutral"]
+    assert "Clear" in style_select[1] and "PT Sans" in style_select[1]
+    paper_select = re.search(r'<select id="paper" name="paper">(.*?)</select>', html, re.S)
+    assert re.findall(r'<option value="([^"]*)"', paper_select[1]) == ["A1", "A2", "A3"]
+    details = re.search(r"<details\b.*?</details>", html, re.S)[0]
+    assert "Custom fonts" in details
+    for name in ("font", "bold_font", "title_font"):
+        select = re.search(rf'<select id="{name}" name="{name}">(.*?)</select>', details, re.S)
+        assert select, name
+        first = re.search(r'<option value="([^"]*)"([^>]*)>', select[1])
+        assert first[1] == "" and "selected" in first[2]
 
 
 @pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])

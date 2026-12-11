@@ -1,18 +1,20 @@
 # Year Grid Calendar Generator
 
-A Python tool to generate beautiful A1-sized yearly calendar PDFs with customizable fonts, titles, and events. Great for putting up on the wall and then scribbling in your important and not-so-much life events for a retrospective at the end of the year!
+A Python tool to generate beautiful A1, A2 or A3 yearly calendar PDFs with named print styles, titles, and events. Great for putting up on the wall and then scribbling in your important and not-so-much life events for a retrospective at the end of the year!
 
 Available as both a **CLI tool** for local use and a **web service** for online access.
 
 ## Features
 
-- **A1 Landscape Layout**: Perfect for wall calendars
+- **A1, A2 or A3 Landscape**: Drawn once at A1 and scaled, so smaller sheets stay crisp vector output
 - **31-Column Grid**: Consistent layout with February 29 always included (empty for non-leap years)
-- **Customizable Fonts**: Use system fonts or specify custom TrueType fonts
-- **Event Support**: Load events from a simple text file, displayed in italics
-- **Weekend Highlighting**: Weekends shown in red/bold
+- **Print Styles**: Five curated font combinations (see [Print Styles](#print-styles)), with optional custom font overrides
+- **Event Support**: Load events from a simple text file; events wrap over up to 3 lines and event days get an accent bar
+- **Weekend Highlighting**: Weekend dates in bold print-safe red
+- **Month Markers**: Vertical 3-letter month names with a strong rule where each month starts
+- **Note Space**: Writing lines (default), dots or nothing in every day cell; optional ISO week numbers
 - **Next Year Preview**: Includes first 10 days of the following year
-- **Print-Ready**: 2-point borders, optimized spacing for annotations
+- **Print-Ready**: Hairline grid, 1 pt outer frame, optimized spacing for annotations
 - **Web Interface**: Beautiful web UI for easy calendar generation
 - **Docker Ready**: Containerized deployment with Caddy integration
 
@@ -74,9 +76,13 @@ Generate a calendar for the current default year (2026):
 
 Options:
   -y, --year YEAR              Year to generate (default: 2026)
-  -r, --font FONTNAME          Regular font name or filename (default: Helvetica)
-  -b, --bold-font FONTNAME     Bold font name or filename (default: Helvetica-Bold)
-  -T, --title-font FONTNAME    Title font name or filename (default: same as bold-font)
+  -s, --style STYLE            Print style: clear, compact, classic, modern, neutral (default: clear)
+  -p, --paper PAPER            Paper size, landscape: A1, A2, A3 (default: A1)
+      --notes MODE             Note marks in day cells: lines, dots, none (default: lines)
+      --week-numbers           Show ISO week numbers ("W12") on Mondays
+  -r, --font FONTNAME          Override the style's regular font
+  -b, --bold-font FONTNAME     Override the style's bold font
+  -T, --title-font FONTNAME    Override the style's title font
   -t, --title TITLE            Title text (default: YEAR)
   -e, --events FILE            Events file path
   -o, --output FILE            Output PDF filename (default: calendar_YEAR.pdf)
@@ -89,9 +95,14 @@ Options:
 ./main.py -y 2027
 ```
 
-**Use custom fonts:**
+**Pick a style and paper size:**
 ```bash
-./main.py -y 2026 -r Montserrat-Regular -b Montserrat-Bold
+./main.py -y 2026 --style classic --paper A2
+```
+
+**Override one face of a style:**
+```bash
+./main.py -y 2026 --style clear -T NotoSans-Bold
 ```
 
 **Add a custom title:**
@@ -107,8 +118,10 @@ Options:
 **Complete example:**
 ```bash
 ./main.py -y 2026 \
-  -r Helvetica \
-  -b Helvetica-Bold \
+  --style modern \
+  --paper A3 \
+  --notes dots \
+  --week-numbers \
   -t "2026 Calendar" \
   -e events.txt \
   -o my_calendar.pdf
@@ -135,7 +148,7 @@ Create a plain text file with one event per line:
 - **Separator**: One or more spaces/tabs between date and event description
 - **Comments**: Lines starting with `#` are ignored
 - **Blank Lines**: Ignored
-- **Event Display**: Events appear in italics on the dedicated event line in each day cell
+- **Event Display**: Events appear upright below the date, wrapped over up to 3 lines and cut with "…" if longer
 
 ### Example Events File:
 
@@ -149,6 +162,21 @@ Create a plain text file with one event per line:
 01JAN  New Year
 14FEB  Valentine's Day
 ```
+
+## Print Styles
+
+Each style is a tested font combination: all OFL licensed, with Cyrillic, and
+tabular digits so day numbers line up. Download them with
+`fonts/download_fonts.sh` (see [fonts/README.md](fonts/README.md)); without
+them the calendar falls back to Helvetica.
+
+| Style | Body (regular, bold, italic) | Title |
+|---|---|---|
+| `clear` (default) | PT Sans | PT Sans Bold |
+| `compact` | IBM Plex Sans Condensed | Oswald Bold |
+| `classic` | Source Serif 4 | Prata |
+| `modern` | IBM Plex Sans | Unbounded Black |
+| `neutral` | Noto Sans | Noto Sans Bold |
 
 ## Font Discovery
 
@@ -171,12 +199,14 @@ These built-in PDF fonts work without file lookup:
 Specify font filenames with or without `.ttf` or `.ttc` extensions:
 
 ```bash
-./main.py -r Montserrat-Regular.ttf -b Montserrat-Bold.ttf
+./main.py -r SourceSerif4-Regular.ttf -b SourceSerif4-Bold.ttf
 # or
-./main.py -r Montserrat-Regular -b Montserrat-Bold
+./main.py -r SourceSerif4-Regular -b SourceSerif4-Bold
 ```
 
-The tool automatically finds italic variants for events (e.g., `Montserrat-Italic`).
+These flags override the corresponding face of the chosen style; faces you
+do not override keep the style's font. In the web form the same overrides
+live under "Advanced: Custom fonts".
 
 ## Web Service
 

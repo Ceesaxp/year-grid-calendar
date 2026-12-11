@@ -49,7 +49,8 @@ form.addEventListener('submit', async function(e) {
         const a = document.createElement('a');
         a.href = url;
         const year = formData.get('year');
-        a.download = `calendar_${year}.pdf`;
+        const paper = formData.get('paper') || 'A1';
+        a.download = `calendar_${year}_${paper}.pdf`;
         document.body.appendChild(a);
         a.click();
 
