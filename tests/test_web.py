@@ -552,6 +552,27 @@ def test_an_extra_ttf_lacking_coverage_is_not_offered(font_dir):
     assert web_app.offered_fonts(["Extra-Regular", "Wide-Regular"]) == ["Wide-Regular"]
 
 
+def test_unreadable_ttfs_are_not_offered_and_do_not_break_the_scan(font_dir):
+    (font_dir / "Empty-Regular.ttf").write_bytes(b"")
+    (font_dir / "Noise-Regular.ttf").write_bytes(bytes(range(256)) * 64)
+    assert web_app.offered_fonts(["Empty-Regular", "Noise-Regular", "NotoSans-Regular"]) == [
+        "NotoSans-Regular"]
+    assert web_app.offered_fonts(web_app.bundled_font_names(font_dir)) == sorted(
+        bundled_ttf_stems() - {"Prata-Regular"})
+
+
+def test_real_offered_fonts_override_the_style_faces_they_replace(
+        font_dir, client, captured, monkeypatch):
+    monkeypatch.setattr(web_app, "ALL_FONTS",
+                        web_app.offered_fonts(web_app.bundled_font_names(font_dir)))
+    response = post(client, style="clear", title_font="Oswald-Bold", font="SourceSerif4-Regular")
+    assert response.status_code == 200
+    (options,) = captured
+    assert options.fonts.title == "Oswald-Bold"
+    assert options.fonts.regular == "SourceSerif4-Regular"
+    assert options.fonts.bold == web_app.setup_style("clear").bold
+
+
 def test_standard_pdf_fonts_are_never_offered():
     assert web_app.offered_fonts(["Helvetica", "Helvetica-Bold", "Times-Bold", "Courier"]) == []
     assert not {"Helvetica", "Helvetica-Bold", "Times-Roman", "Courier"} & set(web_app.ALL_FONTS)
