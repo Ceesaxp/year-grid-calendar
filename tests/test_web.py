@@ -284,6 +284,17 @@ def test_home_page_form_has_an_events_textarea_next_to_the_file_input(client):
     assert "28-30sep" in events_format  # the help shows the short range form
 
 
+def test_home_page_shows_day_first_dates_and_mentions_month_first_ones(client):
+    html = client.get("/").text
+    events_format = re.search(r'<section id="events-format".*?</section>', html, re.S)[0]
+    example = re.search(r"<pre><code>(.*?)</code></pre>", events_format, re.S)[1]
+    assert example.startswith("01jan")  # the example shows DDmmm only
+    assert not re.search(r"^[a-z]{3}\d{2}", example, re.M)
+    assert "<code>jan05</code>" in events_format
+    hint = re.search(r'<textarea id="events_text".*?<p class="hint">(.*?)</p>', html, re.S)[1]
+    assert hint.index("05jan") < hint.index("jan05")
+
+
 @pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
 def test_should_not_expose_api_docs(client, path):
     response = client.get(path)

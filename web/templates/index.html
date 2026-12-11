@@ -145,7 +145,7 @@ ${paper_choices}
 12apr  Mum's birthday
 10jul-24jul  Vacation
 31dec  New Year's Eve at the lake house</textarea>
-                        <p class="hint">One event per line: day, month, then the text. <a href="#events-format">See the format</a> or <button type="button" class="text-button" id="events-upload">upload a .txt file</button>. An uploaded file replaces the example events.</p>
+                        <p class="hint">One event per line: day, month, then the text, as in <code>05jan</code> (<code>jan05</code> works too). <a href="#events-format">See the format</a> or <button type="button" class="text-button" id="events-upload">upload a .txt file</button>. An uploaded file replaces the example events.</p>
                         <input type="file" id="events_file" name="events_file" accept=".txt,text/plain" class="visually-hidden" tabindex="-1" aria-hidden="true">
                         <p class="file-status" id="file-status" hidden><span id="file-name"></span> <button type="button" class="text-button" id="file-remove">Remove</button></p>
                         <p class="file-error" id="file-error" role="alert"></p>
@@ -193,7 +193,7 @@ ${paper_choices}
 
         <section id="events-format" class="prose">
             <h2>Events file</h2>
-            <p>Type events in the box above or upload a plain text file in UTF-8. Write one event per line: two digits for the day, the first three letters of the month, at least one space, then the text. Any language works, including Cyrillic.</p>
+            <p>Type events in the box above or upload a plain text file in UTF-8. Write one event per line: two digits for the day, the first three letters of the month, at least one space, then the text. Writing the month first, as in <code>jan05</code>, also works, at either end of a range. Any language works, including Cyrillic.</p>
 <pre><code>01jan  New Year
 01jan  Brunch with friends
 08mar  Международный женский день

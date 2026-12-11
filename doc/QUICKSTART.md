@@ -142,7 +142,8 @@ Create `events.txt` (UTF-8 encoding):
 ```
 
 Format: `DDMMM<space><space>Event description`, or a range `DDMMM-DDMMM` (short
-form `DD-DDMMM` within one month). Repeat a date for several events on one day.
+form `DD-DDMMM` within one month). `MMMDD` (`jan05`) also works, at either end
+of a range; numeric dates like `2027-03-08` or `08/03` are skipped. Repeat a date for several events on one day.
 Ranges cannot run backwards or across New Year. At most 1000 event lines are
 read and 10 events kept per day; descriptions are cut to 200 characters.
 Supports Unicode characters (Cyrillic, emoji, etc.)

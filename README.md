@@ -134,7 +134,7 @@ Create a plain text file with one event per line:
 
 ```
 # This is a comment
-# Format: DDMMM  Event description (flexible whitespace)
+# Format: DDMMM  Event description (flexible whitespace); MMMDD also works
 
 01jan  New Year
 01jan  Brunch with the family
@@ -146,8 +146,8 @@ Create a plain text file with one event per line:
 
 ### Format Rules:
 
-- **Date Format**: `DDMMM` where DD is day (01-31) and MMM is month (Jan, feb, MAR, etc.)
-- **Date Ranges**: `DDMMM-DDMMM` marks every day from the first date to the second, e.g. `10jul-24jul` or `28jan-03feb`; the short form `DD-DDMMM` stays within one month, e.g. `10-24jul`. The start must not be after the end, and a range cannot cross into the next year (`28dec-03jan` is skipped; write two lines instead). 29 Feb inside a range counts only in leap years
+- **Date Format**: `DDMMM` where DD is day (01-31) and MMM is month (Jan, feb, MAR, etc.). The month may also come first, `MMMDD` (`jan05`). No other forms are read: numeric dates such as `2027-03-08`, `08.03`, `08/03` or `08-03` are skipped
+- **Date Ranges**: `DDMMM-DDMMM` marks every day from the first date to the second, e.g. `10jul-24jul` or `28jan-03feb`, with either date form at either end (`jul10-jul24`, `10jul-jul24`); the short form `DD-DDMMM` stays within one month, e.g. `10-24jul`. The start must not be after the end, and a range cannot cross into the next year (`28dec-03jan` is skipped; write two lines instead). 29 Feb inside a range counts only in leap years
 - **Several Events per Day**: Repeat a date (or overlap ranges) and the events are kept in file order
 - **Case Insensitive**: Month names can be uppercase, lowercase, or mixed
 - **Separator**: One or more spaces/tabs between date and event description
@@ -313,7 +313,7 @@ MIT License - Feel free to use and modify for personal or commercial projects.
 - Check font filename spelling and capitalization
 
 **Events not showing:**
-- Verify events file format (`DDMMM  Description`, or a range `DDMMM-DDMMM  Description`)
+- Verify events file format (`DDMMM  Description` or `MMMDD  Description`, or a range `DDMMM-DDMMM  Description`)
 - Ranges that run backwards or across New Year are skipped
 - Only the first 1000 event lines and 10 events per day are kept
 - Check for correct month abbreviations (jan, feb, mar, etc.)
