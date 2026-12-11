@@ -111,3 +111,52 @@ def test_exits_non_zero_when_a_listed_ttf_is_missing(tmp_path, capsys):
     assert "missing" in capsys.readouterr().err
     assert not out.exists()  # nothing written
     assert [p.name for p in src.iterdir()] == ["PT_Sans-Web-Regular.ttf"]  # nothing removed
+
+
+# --- SHA256SUMS validation ---------------------------------------------------
+
+HASH = "0" * 64
+
+
+def sums_file(tmp_path, *lines: str) -> Path:
+    path = tmp_path / "SHA256SUMS"
+    path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+    return path
+
+
+def test_listed_ttfs_accepts_plain_and_binary_mode_lines(tmp_path):
+    sums = sums_file(tmp_path, f"{HASH}  A-Regular.ttf", f"{HASH} *B-Bold.ttf", "")
+    assert build_webfonts.listed_ttfs(sums) == ["A-Regular.ttf", "B-Bold.ttf"]
+
+
+@pytest.mark.parametrize("lines, reason", [
+    ([f"{HASH}  ../evil.ttf"], "plain file name"),
+    ([f"{HASH}  sub/A.ttf"], "plain file name"),
+    ([f"{HASH}  /etc/A.ttf"], "plain file name"),
+    ([f"{HASH}  .."], "plain file name"),
+    ([f"{HASH}  A-Regular.otf"], ".ttf"),
+    ([f"{HASH}  A-Regular.ttf", f"{HASH}  A-Regular.ttf"], "duplicate"),
+    ([f"{HASH}  A-Regular.ttf", f"{HASH} *A-Regular.ttf"], "duplicate"),
+    ([f"{HASH}  A-Regular.ttf", f"{HASH}  a-regular.ttf"], "duplicate"),
+    ([f"{HASH}  A-Regular.ttf extra"], "malformed"),
+    (["A-Regular.ttf"], "malformed"),
+    ([f"{HASH[:-1]}  A-Regular.ttf"], "malformed"),
+    ([f"{'g' * 64}  A-Regular.ttf"], "malformed"),
+])
+def test_listed_ttfs_rejects_bad_lines(tmp_path, lines, reason):
+    with pytest.raises(build_webfonts.SumsError) as excinfo:
+        build_webfonts.listed_ttfs(sums_file(tmp_path, *lines))
+    message = str(excinfo.value)
+    assert reason in message and "line" in message, message
+
+
+def test_exits_non_zero_on_a_bad_sums_file_and_writes_nothing(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(build_webfonts, "SHA256SUMS",
+                        sums_file(tmp_path, f"{HASH}  ../evil.ttf"))
+    src = tmp_path / "src"
+    src.mkdir()
+    out = tmp_path / "out"
+    assert build_webfonts.main([str(src), str(out)]) == 1
+    err = capsys.readouterr().err
+    assert "SHA256SUMS" in err and "../evil.ttf" in err, err
+    assert not out.exists()

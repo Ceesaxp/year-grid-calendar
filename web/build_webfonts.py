@@ -3,10 +3,11 @@
     python web/build_webfonts.py SRC_DIR OUT_DIR
 
 Every TTF listed in fonts/SHA256SUMS must be in SRC_DIR; the run stops with
-a non-zero exit before writing anything if one is missing. Each becomes
-OUT_DIR/<name>.woff2, subset to Latin-1, Latin Extended bits used in
-Western European text, general punctuation, the euro, numero and trade
-marks, and basic Cyrillic plus Ukrainian. The default layout features (kern,
+a non-zero exit before writing anything if one is missing, or if a line of
+SHA256SUMS is malformed, names a path rather than a plain .ttf file name, or
+repeats a font. Each TTF becomes OUT_DIR/<name>.woff2, subset to Latin-1,
+Latin Extended bits used in Western European text, general punctuation, the
+euro, numero and trade marks, and basic Cyrillic plus Ukrainian. The default layout features (kern,
 liga, locl, mark...) are kept, plus tnum for tabular figures.
 
 The script only creates OUT_DIR and writes files in it; it deletes nothing.
@@ -14,6 +15,7 @@ Needs the "webfonts" dependency group (fonttools[woff]); it is a build step,
 not a runtime dependency.
 """
 
+import re
 import sys
 from pathlib import Path
 
@@ -38,13 +40,41 @@ def subset_unicodes() -> set[int]:
     return codepoints
 
 
-def listed_ttfs(sums_file: Path = SHA256SUMS) -> list[str]:
-    """The .ttf file names listed in a SHA256SUMS file."""
-    names = []
-    for line in sums_file.read_text(encoding="utf-8").splitlines():
-        parts = line.split()
-        if len(parts) == 2 and parts[1].endswith(".ttf"):
-            names.append(parts[1].lstrip("*"))
+class SumsError(ValueError):
+    """A SHA256SUMS line this script will not build from."""
+
+
+SUMS_LINE = re.compile(r"(?P<digest>[0-9a-fA-F]{64}) [ *](?P<name>\S+)")
+
+
+def listed_ttfs(sums_file: Path | None = None) -> list[str]:
+    """The .ttf file names listed in a SHA256SUMS file (default: fonts/SHA256SUMS).
+
+    Raises SumsError for a malformed line, a name that is not a plain file
+    name ending in .ttf, or two names with the same stem (case ignored, as
+    the WOFF2 outputs would overwrite each other). Blank lines are skipped.
+    """
+    sums_file = SHA256SUMS if sums_file is None else sums_file
+    names: list[str] = []
+    stems: set[str] = set()
+    lines = sums_file.read_text(encoding="utf-8").splitlines()
+    for number, line in enumerate(lines, start=1):
+        if not line.strip():
+            continue
+        where = f"{sums_file} line {number}"
+        match = SUMS_LINE.fullmatch(line)
+        if not match:
+            raise SumsError(f"{where}: malformed, expected '<sha256>  <name>': {line!r}")
+        name = match["name"]
+        if Path(name).name != name or name in (".", ".."):
+            raise SumsError(f"{where}: {name!r} is not a plain file name")
+        if not name.endswith(".ttf"):
+            raise SumsError(f"{where}: {name!r} does not end in .ttf")
+        stem = Path(name).stem.casefold()
+        if stem in stems:
+            raise SumsError(f"{where}: duplicate font {name!r}")
+        stems.add(stem)
+        names.append(name)
     return names
 
 
@@ -78,7 +108,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     src_dir, out_dir = Path(args[0]), Path(args[1])
 
-    names = listed_ttfs()
+    try:
+        names = listed_ttfs()
+    except SumsError as error:
+        print(f"bad SHA256SUMS: {error}", file=sys.stderr)
+        return 1
     missing = [n for n in names if not (src_dir / n).is_file()]
     if missing:
         print(f"missing source TTFs in {src_dir}: {', '.join(missing)}", file=sys.stderr)
