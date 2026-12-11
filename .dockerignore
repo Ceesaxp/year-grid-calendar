@@ -41,6 +41,7 @@ doc/*
 .claude/
 .do/
 scripts/
+!scripts/make_og_image.py
 tests/
 fonts/*.ttf
 
@@ -63,3 +64,6 @@ test*.*
 
 # Local WOFF2 builds; the image builds its own in the webfonts stage
 web/static/fonts/
+
+# Local og-image-<year>.png builds; the image builds its own in the ogimage stage
+web/static/og-image-*.png
