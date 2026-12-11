@@ -3,7 +3,6 @@
 import dataclasses
 import io
 import logging
-import os
 import re
 import sys
 import time
@@ -16,7 +15,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.pdfmetrics import stringWidth
 
 import calendar_core
-from conftest import font_registry_without_ttfs
+from conftest import REPO_FONTS, bundled_fonts_dir, use_font_dir
 from calendar_core import (
     DEFAULT_FONTS,
     DayEvent,
@@ -322,41 +321,14 @@ def test_default_fonts_are_standard_helvetica():
 
 # --- fonts -------------------------------------------------------------------
 
-REPO_FONTS = Path(__file__).resolve().parent.parent / "fonts"
-# Every file the bundled print styles use (see fonts/SHA256SUMS).
-NEEDED_TTFS = [
-    "PT_Sans-Web-Regular", "PT_Sans-Web-Bold",
-    "IBMPlexSansCondensed-Regular", "IBMPlexSansCondensed-Bold", "Oswald-Bold",
-    "SourceSerif4-Regular", "SourceSerif4-Bold", "Prata-Regular",
-    "IBMPlexSans-Regular", "IBMPlexSans-Bold", "Unbounded-Black",
-    "NotoSans-Regular", "NotoSans-Bold",
-]
-
-
-def _font_dir_candidates():
-    yield REPO_FONTS
-    env_dir = os.environ.get("YGC_FONTS_DIR")
-    if env_dir:
-        yield Path(env_dir)
-
-
 @pytest.fixture
 def ttf_fonts(monkeypatch):
     """Point font lookup at a dir holding the bundled TTFs; skip if absent.
 
-    Looks in the repo's fonts/ dir, then in $YGC_FONTS_DIR. Each test gets a
-    fresh registration cache and a scratch copy of ReportLab's font registry.
+    Each test gets a fresh registration cache and a scratch copy of ReportLab's
+    font registry.
     """
-    for font_dir in _font_dir_candidates():
-        if all((font_dir / f"{n}.ttf").exists() for n in NEEDED_TTFS):
-            monkeypatch.setattr(calendar_core, "FONT_PATHS", [font_dir])
-            monkeypatch.setattr(calendar_core, "_REGISTERED_FONTS", {})
-            monkeypatch.setattr(pdfmetrics, "_fonts", font_registry_without_ttfs())
-            return font_dir
-    pytest.skip(
-        "bundled TTF fonts not available: run fonts/download_fonts.sh "
-        "or set YGC_FONTS_DIR to a directory containing them"
-    )
+    return use_font_dir(monkeypatch, bundled_fonts_dir())
 
 
 @pytest.fixture

@@ -1,14 +1,13 @@
 """Tests for web/build_webfonts.py: WOFF2 subsets of the bundled TTFs."""
 
-import os
 from pathlib import Path
 
 import pytest
 from fontTools.ttLib import TTFont
 
+from conftest import REPO_FONTS, bundled_fonts_dir
 from web import build_webfonts
 
-REPO_FONTS = Path(__file__).resolve().parent.parent / "fonts"
 
 
 def listed_ttfs() -> list[str]:
@@ -16,11 +15,7 @@ def listed_ttfs() -> list[str]:
 
 
 def source_dir() -> Path:
-    for candidate in (REPO_FONTS, os.environ.get("YGC_FONTS_DIR")):
-        if candidate and all((Path(candidate) / n).exists() for n in listed_ttfs()):
-            return Path(candidate)
-    pytest.skip("bundled TTFs not available: run fonts/download_fonts.sh "
-                "or set YGC_FONTS_DIR to a directory containing them")
+    return bundled_fonts_dir()
 
 
 def test_sha256sums_lists_the_thirteen_ttfs():

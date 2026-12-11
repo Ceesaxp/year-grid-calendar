@@ -8,7 +8,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 import web.app as web_app
-from conftest import assert_security_headers, font_registry_without_ttfs
+from conftest import (
+    assert_security_headers,
+    bundled_fonts_dir,
+    bundled_ttf_stems,
+    use_font_dir,
+)
 
 
 @pytest.fixture
@@ -509,28 +514,15 @@ def test_pages_outside_static_get_no_cache_control_from_the_middleware(path):
 
 # --- the fonts on offer: bundled TTFs covering REQUIRED_CHARS ----------------------
 
-REPO_FONTS = Path(__file__).resolve().parent.parent / "fonts"
-
-
 @pytest.fixture
 def font_dir(monkeypatch, tmp_path):
-    """A scratch copy of font lookup over the bundled TTFs; skip if absent."""
-    import os
-    from reportlab.pdfbase import pdfmetrics
-    import calendar_core
-    from styles import STYLES
-    stems = {getattr(s, slot) for s in STYLES.values() for slot in ("regular", "bold", "title")}
-    for candidate in (REPO_FONTS, os.environ.get("YGC_FONTS_DIR")):
-        if candidate and all((Path(candidate) / f"{s}.ttf").exists() for s in stems):
-            fonts = tmp_path / "fonts"
-            fonts.mkdir()
-            for stem in stems:
-                (fonts / f"{stem}.ttf").symlink_to(Path(candidate) / f"{stem}.ttf")
-            monkeypatch.setattr(calendar_core, "FONT_PATHS", [fonts])
-            monkeypatch.setattr(calendar_core, "_REGISTERED_FONTS", {})
-            monkeypatch.setattr(pdfmetrics, "_fonts", font_registry_without_ttfs())
-            return fonts
-    pytest.skip("bundled TTFs not available: run fonts/download_fonts.sh or set YGC_FONTS_DIR")
+    """Font lookup over a tmp_path dir of symlinks to the bundled TTFs; skip if absent."""
+    source = bundled_fonts_dir()
+    fonts = tmp_path / "fonts"
+    fonts.mkdir()
+    for stem in bundled_ttf_stems():
+        (fonts / f"{stem}.ttf").symlink_to(source / f"{stem}.ttf")
+    return use_font_dir(monkeypatch, fonts)
 
 
 def test_offered_fonts_are_the_bundled_ttfs_covering_the_required_chars(font_dir):
