@@ -17,7 +17,6 @@ class PrintStyle:
     description: str
     regular: str
     bold: str
-    italic: str
     title: str
 
 
@@ -26,29 +25,25 @@ STYLES: dict[str, PrintStyle] = {
     for style in (
         PrintStyle(
             "clear", "Clear", "PT Sans: open and friendly, easy to read at a distance",
-            "PT_Sans-Web-Regular", "PT_Sans-Web-Bold", "PT_Sans-Web-Italic",
-            "PT_Sans-Web-Bold",
+            "PT_Sans-Web-Regular", "PT_Sans-Web-Bold", "PT_Sans-Web-Bold",
         ),
         PrintStyle(
             "compact", "Compact",
             "IBM Plex Sans Condensed with an Oswald title: fits more event text",
-            "IBMPlexSansCondensed-Regular", "IBMPlexSansCondensed-Bold",
-            "IBMPlexSansCondensed-Italic", "Oswald-Bold",
+            "IBMPlexSansCondensed-Regular", "IBMPlexSansCondensed-Bold", "Oswald-Bold",
         ),
         PrintStyle(
             "classic", "Classic", "Source Serif 4 with a Prata title: a bookish serif",
-            "SourceSerif4-Regular", "SourceSerif4-Bold", "SourceSerif4-It",
-            "Prata-Regular",
+            "SourceSerif4-Regular", "SourceSerif4-Bold", "Prata-Regular",
         ),
         PrintStyle(
             "modern", "Modern",
             "IBM Plex Sans with an Unbounded Black title: technical and bold",
-            "IBMPlexSans-Regular", "IBMPlexSans-Bold", "IBMPlexSans-Italic",
-            "Unbounded-Black",
+            "IBMPlexSans-Regular", "IBMPlexSans-Bold", "Unbounded-Black",
         ),
         PrintStyle(
             "neutral", "Neutral", "Noto Sans: plain, with the widest script coverage",
-            "NotoSans-Regular", "NotoSans-Bold", "NotoSans-Italic", "NotoSans-Bold",
+            "NotoSans-Regular", "NotoSans-Bold", "NotoSans-Bold",
         ),
     )
 }

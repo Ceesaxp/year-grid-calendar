@@ -30,7 +30,7 @@ def captured(monkeypatch):
     """Replace the renderer with a fake that records its arguments."""
     calls = []
 
-    def fake_render(output, year, title, events, fonts=None, options=None):
+    def fake_render(output, year, title, events, options):
         calls.append({"year": year, "title": title, "events": events, "options": options})
         output.write(b"%PDF-fake")
 
@@ -84,7 +84,7 @@ def test_should_reject_events_file_over_one_megabyte(client, captured):
 def test_should_render_off_the_event_loop(client, monkeypatch):
     seen = {}
 
-    def fake_render(output, year, title, events, fonts=None, options=None):
+    def fake_render(output, year, title, events, options):
         try:
             asyncio.get_running_loop()
             seen["in_event_loop"] = True
@@ -120,7 +120,7 @@ def test_should_cap_parallel_renders(monkeypatch):
     lock = threading.Lock()
     state = {"in_flight": 0, "max": 0}
 
-    def slow_render(output, year, title, events, fonts=None, options=None):
+    def slow_render(output, year, title, events, options):
         with lock:
             state["in_flight"] += 1
             state["max"] = max(state["max"], state["in_flight"])
@@ -155,7 +155,7 @@ def test_should_answer_503_when_render_queue_is_full(monkeypatch):
     monkeypatch.setattr(web_app, "MAX_QUEUED_RENDERS", 2)
     monkeypatch.setattr(web_app, "renders_pending", 0)
 
-    def slow_render(output, year, title, events, fonts=None, options=None):
+    def slow_render(output, year, title, events, options):
         time.sleep(0.3)
         output.write(b"%PDF-fake")
 
@@ -182,7 +182,7 @@ def test_should_answer_503_when_render_queue_is_full(monkeypatch):
 def test_should_release_render_slot_when_render_fails(client, monkeypatch):
     monkeypatch.setattr(web_app, "renders_pending", 0)
 
-    def failing_render(output, year, title, events, fonts=None, options=None):
+    def failing_render(output, year, title, events, options):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(web_app, "create_calendar_pdf", failing_render)
@@ -217,7 +217,7 @@ def test_should_not_log_title_or_event_contents(client, caplog):
 def test_should_answer_500_without_logging_exception_message(client, monkeypatch, caplog):
     caplog.set_level(logging.DEBUG)
 
-    def failing_render(output, year, title, events, fonts=None, options=None):
+    def failing_render(output, year, title, events, options):
         raise RuntimeError("SECRET-BOOM")
 
     monkeypatch.setattr(web_app, "create_calendar_pdf", failing_render)

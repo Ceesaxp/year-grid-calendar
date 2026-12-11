@@ -175,7 +175,7 @@ def test_should_set_hsts_over_https():
 def captured(monkeypatch):
     calls = []
 
-    def fake_render(output, year, title, events, fonts=None, options=None):
+    def fake_render(output, year, title, events, options):
         calls.append(options)
         output.write(b"%PDF-fake")
 

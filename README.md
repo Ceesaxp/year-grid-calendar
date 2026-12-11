@@ -170,7 +170,7 @@ tabular digits so day numbers line up. Download them with
 `fonts/download_fonts.sh` (see [fonts/README.md](fonts/README.md)); without
 them the calendar falls back to Helvetica.
 
-| Style | Body (regular, bold, italic) | Title |
+| Style | Body (regular, bold) | Title |
 |---|---|---|
 | `clear` (default) | PT Sans | PT Sans Bold |
 | `compact` | IBM Plex Sans Condensed | Oswald Bold |
@@ -241,19 +241,20 @@ Full deployment instructions available in [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ### Grid Structure
 - **Size**: 31 columns × 13 rows
-- **Cell Dimensions**: 26mm × 40mm
-- **Border Width**: 2 points
-- **Paper**: A1 landscape (594mm × 841mm)
+- **Cell Dimensions**: 26mm × 40mm at A1 (everything scales with the paper)
+- **Lines**: 0.35 pt grey hairlines, a 1.2 pt rule where each month starts, 1 pt outer frame
+- **Paper**: A1 landscape (594mm × 841mm), or A2/A3 scaled down
 
 ### Day Cell Layout
 Each day cell contains:
-1. **Date Line**: Day number (left) and weekday abbreviation (right)
-2. **Event Line**: Reserved space for event names (in italics if event exists)
-3. **Bullet Points**: Three grey bullet points for notes
+1. **Date Line**: Day number (bold red on weekends) followed by the weekday name, e.g. "17 Sat"
+2. **Event**: Up to 3 lines below the date; long words break with a hyphen, overflow ends with "…"; event days get an accent bar along the top
+3. **Notes**: Three writing lines (or dots, or nothing) at fixed heights in the lower part of the cell
+4. **Week Number**: Optional ISO week ("W12") at the bottom right of Mondays
 
 ### Special Cells
-- **Month Labels**: Large centered letter (J, F, M, A, M, J, J, A, S, O, N, D)
-- **Year Cell**: Next year displayed as two lines (e.g., "20" / "27")
+- **Month Labels**: 3-letter month name set vertically (JAN, FEB, …)
+- **Year Cell**: Next year displayed as two lines (e.g., "20" / "28")
 - **Empty Cell**: February 29 on non-leap years
 
 ## Output

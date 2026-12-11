@@ -11,20 +11,27 @@ from calendar_core import RenderOptions, create_calendar_pdf
 
 @pytest.fixture
 def drawn(monkeypatch):
-    """Record selected Canvas calls made while rendering: name -> list of args."""
-    calls: dict[str, list[tuple]] = {}
+    """Record selected Canvas calls made while rendering: name -> list of args.
+
+    Also keeps "_order" (call names in sequence) and "_fill" (text, fill colour)
+    for every drawString.
+    """
+    calls: dict[str, list] = {}
 
     def recorder(name):
         real = getattr(rl_canvas.Canvas, name)
 
         def spy(self, *args, **kwargs):
             calls.setdefault(name, []).append(args)
+            calls.setdefault("_order", []).append(name)
+            if name == "drawString":
+                calls.setdefault("_fill", []).append((args[2], self._fillColorObj))
             return real(self, *args, **kwargs)
 
         return spy
 
     for name in ("rect", "line", "lines", "drawString", "drawRightString",
-                 "drawCentredString", "circle", "scale", "setLineWidth"):
+                 "drawCentredString", "circle", "scale", "translate", "setLineWidth"):
         monkeypatch.setattr(rl_canvas.Canvas, name, recorder(name))
     return calls
 
@@ -57,10 +64,9 @@ def test_month_rules_sit_only_on_left_edges_of_markers_and_next_year_cell():
     cells = calendar_core.generate_calendar_cells(2027, {})
     rules = calendar_core.month_rule_cells(cells)
     starts = [i for i, cell in enumerate(cells) if cell[0] in ("month", "year")]
-    # Column 0 is the outer frame, so markers there need no extra rule.
-    expected = [divmod(i, calendar_core.COLS) for i in starts if i % calendar_core.COLS]
-    assert rules == expected
-    assert (2, 0) not in rules   # March: index 62, row 2 col 0 (frame edge)
+    assert rules == [divmod(i, calendar_core.COLS) for i in starts]
+    assert (0, 0) in rules       # first JAN, column 0: drawn over the frame
+    assert (2, 0) in rules       # March: index 62, row 2 col 0
     assert (3, 1) in rules       # April: index 94, row 3 col 1
     year_index = next(i for i, cell in enumerate(cells) if cell[0] == "year")
     assert divmod(year_index, 31) in rules
@@ -80,6 +86,19 @@ def test_month_rules_are_vertical_segments_one_row_high():
     april = pytest.approx((april_x, april_row_top - calendar_core.CELL_HEIGHT,
                            april_x, april_row_top))
     assert any(segment == april for segment in segments)
+
+
+def test_month_rules_are_drawn_after_the_frame_so_they_cover_it(drawn):
+    render()
+    order = drawn["_order"]
+    last_frame = max(i for i, name in enumerate(order) if name == "rect")
+    last_lines = max(i for i, name in enumerate(order) if name == "lines")
+    assert last_frame < last_lines
+    rules = drawn["lines"][-1][0]
+    left = calendar_core.GRID_X + calendar_core.BORDER
+    assert sum(1 for x1, *_ in rules if x1 == pytest.approx(left)) >= 2  # JAN, MAR
+    widths = [a[0] for a in drawn["setLineWidth"]]
+    assert widths[-1] == calendar_core.MONTH_RULE
 
 
 # --- month markers -----------------------------------------------------------
@@ -138,6 +157,19 @@ def test_weekday_name_follows_day_number_not_right_aligned(drawn):
     assert strings[i][1] == number_y  # same baseline
 
 
+def test_weekend_weekday_name_is_graphite_not_red(drawn):
+    render()
+    fills = drawn["_fill"]
+    i = next(k for k, (text, _) in enumerate(fills) if text == "Sat")  # 2 Jan 2027
+    number, number_color = fills[i - 1]
+    assert number == "02" and number_color == calendar_core.WEEKEND_RED
+    for text, color in fills:
+        if text in ("Sat", "Sun"):
+            assert color != calendar_core.WEEKEND_RED
+            assert color in (calendar_core.GRAPHITE, calendar_core.LIGHT_GREY)
+    assert fills[i][1] == calendar_core.GRAPHITE
+
+
 def test_event_days_get_a_full_width_bar_along_the_cell_top(drawn):
     render(events={(3, 5): "a", (6, 7): "b"})
     bars = [a for a in drawn.get("rect", [])
@@ -193,14 +225,40 @@ def test_event_days_keep_their_note_marks_at_the_fixed_rows(drawn):
     assert all(len(segments) == 3 for (segments,) in note_calls)
 
 
-def test_three_line_event_drops_only_rows_it_would_overlap(drawn):
-    long_event = "Pick up the kids from school then dinner with grandparents"
-    lines = calendar_core.wrap_event(long_event, "Helvetica", calendar_core.EVENT_SIZE,
+LONG_EVENT = "Pick up the kids from school then dinner with grandparents"
+
+
+def test_three_line_event_keeps_all_three_note_rows_at_a1(drawn):
+    lines = calendar_core.wrap_event(LONG_EVENT, "Helvetica", calendar_core.EVENT_SIZE,
                                      calendar_core.CELL_WIDTH - 2 * calendar_core.PADDING)
     assert len(lines) == 3
-    render(notes="lines", events={(3, 10): long_event})
-    counts = sorted(len(segments) for (segments,) in drawn["lines"][:-2])
-    assert counts[0] >= 2 and counts[1:] == [3] * (day_cell_count() - 1)
+    render(notes="lines", events={(3, 10): LONG_EVENT})
+    counts = [len(segments) for (segments,) in drawn["lines"][:-2]]
+    assert counts == [3] * day_cell_count()
+
+
+def draw_one_day(event):
+    from datetime import date
+
+    c = rl_canvas.Canvas(io.BytesIO())
+    calendar_core._draw_day(c, 0, 0, 10, date(2027, 3, 10), False, event,
+                            RenderOptions(notes="lines"))
+
+
+def test_three_line_event_drops_overlapped_rows_in_a_shorter_cell(drawn, monkeypatch):
+    monkeypatch.setattr(calendar_core, "CELL_HEIGHT", 30 * calendar_core.mm)
+    draw_one_day(None)
+    draw_one_day(LONG_EVENT)
+    free_day, event_day = (len(segments) for (segments,) in drawn["lines"])
+    assert free_day == 3
+    assert 0 < event_day < 3
+    # The rows kept are the lowest, at the same heights as on the free day.
+    assert drawn["lines"][1][0] == drawn["lines"][0][0][:event_day]
+    texts = [a for a in drawn["drawString"] if a[2] in calendar_core.wrap_event(
+        LONG_EVENT, "Helvetica", calendar_core.EVENT_SIZE,
+        calendar_core.CELL_WIDTH - 2 * calendar_core.PADDING)]
+    lowest_text = min(y for _, y, _ in texts)
+    assert max(y for _, y, _, _ in drawn["lines"][1][0]) < lowest_text
 
 
 def test_note_rows_fill_only_space_left_by_events():
@@ -275,6 +333,19 @@ def test_smaller_paper_scales_the_a1_drawing(drawn):
     assert "scale" not in drawn
 
 
+@pytest.mark.parametrize("paper", ["A2", "A3"])
+def test_smaller_paper_centres_the_scaled_drawing(drawn, paper):
+    render(paper=paper)
+    width, height = calendar_core.PAPER_SIZES[paper]
+    f = calendar_core.paper_scale(paper)
+    expected = ((width - calendar_core.PAGE_WIDTH * f) / 2,
+                (height - calendar_core.PAGE_HEIGHT * f) / 2)
+    first_transform = next(n for n in drawn["_order"] if n in ("translate", "scale"))
+    assert first_transform == "translate"
+    assert drawn["translate"][0] == pytest.approx(expected)
+    assert drawn["scale"] == [(f, f)]
+
+
 # --- event wrapping ----------------------------------------------------------
 
 FONT, SIZE = "Helvetica", 8
@@ -311,11 +382,32 @@ def test_wrap_adds_ellipsis_when_cap_cut_the_text_even_if_rest_fits():
     assert sum(len(line) for line in lines) <= calendar_core.MAX_EVENT_LENGTH + 1
 
 
-def test_wrap_breaks_a_single_long_word():
+def test_wrap_breaks_a_single_long_word_with_hyphens():
     lines = calendar_core.wrap_event("x" * 200, FONT, SIZE, 60)
     assert len(lines) == 3
     assert all(width(line) <= 60 for line in lines)
+    assert lines[0].endswith("-") and lines[1].endswith("-")
     assert lines[-1].endswith("…")
+
+
+def test_wrap_hyphenates_a_word_that_fits_on_two_lines():
+    word = "x" * 20
+    lines = calendar_core.wrap_event(word, FONT, SIZE, width("x" * 12))
+    assert len(lines) == 2
+    assert lines[0].endswith("-")
+    assert lines[0][:-1] + lines[1] == word
+    assert all(width(line) <= width("x" * 12) for line in lines)
+
+
+def test_ellipsis_is_never_preceded_by_a_space():
+    text = "aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp"
+    cut_at_space = 0
+    for tenth in range(50, 1500):
+        result = calendar_core.fit_text(text, FONT, SIZE, tenth / 10)
+        if result.endswith("…"):
+            assert not result[:-1].endswith(" "), result
+            cut_at_space += text[len(result) - 1] == " "
+    assert cut_at_space  # the stripped-space path was exercised
 
 
 @pytest.fixture
@@ -348,10 +440,12 @@ def test_wrap_cost_is_bounded_whatever_the_input(measured, text):
 # --- title -------------------------------------------------------------------
 
 
-def test_title_size_scales_down_to_fit_grid_width():
+def test_title_size_scales_down_to_fit_inside_the_grid_lines():
     long_title = "W" * 80
     size = calendar_core.title_size(long_title, "Helvetica-Bold")
-    assert calendar_core.pdfmetrics.stringWidth(long_title, "Helvetica-Bold", size) \
-        <= calendar_core.GRID_WIDTH
+    inside = calendar_core.COLS * calendar_core.CELL_WIDTH  # frame to frame
+    title_width = calendar_core.pdfmetrics.stringWidth(long_title, "Helvetica-Bold", size)
+    assert title_width == pytest.approx(inside)
+    assert title_width <= inside + 1e-9
     assert calendar_core.title_size("2027", "Helvetica-Bold") == pytest.approx(
         calendar_core.TITLE_CAP_HEIGHT / calendar_core.cap_height("Helvetica-Bold"))

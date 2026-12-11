@@ -73,7 +73,7 @@ download_file() {
     echo "✅ $name downloaded"
 }
 
-# Pinned sources. Each print style needs a regular, bold and italic body face
+# Pinned sources. Each print style needs a regular and a bold body face
 # plus a title face; all are OFL, cover Cyrillic, and are static TrueType.
 GOOGLE_FONTS=https://raw.githubusercontent.com/google/fonts/d09e8d5f6625799e52fd953a339dac3b3f18683b/ofl
 
@@ -81,7 +81,7 @@ GOOGLE_FONTS=https://raw.githubusercontent.com/google/fonts/d09e8d5f6625799e52fd
 echo ""
 echo "1/8 PT Sans"
 download_file "PT Sans" "$GOOGLE_FONTS/ptsans" \
-    "PT_Sans-Web-Regular.ttf PT_Sans-Web-Bold.ttf PT_Sans-Web-Italic.ttf"
+    "PT_Sans-Web-Regular.ttf PT_Sans-Web-Bold.ttf"
 
 # 2. IBM Plex Sans Condensed - style "compact" (the google/fonts copy lacks
 # Cyrillic, so use IBM's release)
@@ -89,7 +89,7 @@ echo ""
 echo "2/8 IBM Plex Sans Condensed"
 download_font "IBMPlexSansCondensed" \
     "https://github.com/IBM/plex/releases/download/%40ibm%2Fplex-sans-condensed%402.3.1/ibm-plex-sans-condensed.zip" \
-    "IBMPlexSansCondensed-Regular.ttf IBMPlexSansCondensed-Bold.ttf IBMPlexSansCondensed-Italic.ttf" \
+    "IBMPlexSansCondensed-Regular.ttf IBMPlexSansCondensed-Bold.ttf" \
     "ibm-plex-sans-condensed/fonts/complete/ttf"
 
 # 3. Oswald Bold - title face of style "compact"
@@ -104,7 +104,7 @@ echo ""
 echo "4/8 Source Serif 4"
 download_font "SourceSerif4" \
     "https://github.com/adobe-fonts/source-serif/releases/download/4.005R/source-serif-4.005_Desktop.zip" \
-    "SourceSerif4-Regular.ttf SourceSerif4-Bold.ttf SourceSerif4-It.ttf" \
+    "SourceSerif4-Regular.ttf SourceSerif4-Bold.ttf" \
     "source-serif-4.005_Desktop/TTF"
 
 # 5. Prata - title face of style "classic"
@@ -117,7 +117,7 @@ echo ""
 echo "6/8 IBM Plex Sans"
 download_font "IBMPlexSans" \
     "https://github.com/IBM/plex/releases/download/%40ibm%2Fplex-sans%401.3.6/ibm-plex-sans.zip" \
-    "IBMPlexSans-Regular.ttf IBMPlexSans-Bold.ttf IBMPlexSans-Italic.ttf" \
+    "IBMPlexSans-Regular.ttf IBMPlexSans-Bold.ttf" \
     "ibm-plex-sans/fonts/complete/ttf"
 
 # 7. Unbounded Black - title face of style "modern"
@@ -132,7 +132,7 @@ echo ""
 echo "8/8 Noto Sans"
 download_font "NotoSans" \
     "https://github.com/notofonts/latin-greek-cyrillic/releases/download/NotoSans-v2.013/NotoSans-v2.013.zip" \
-    "NotoSans-Regular.ttf NotoSans-Bold.ttf NotoSans-Italic.ttf" \
+    "NotoSans-Regular.ttf NotoSans-Bold.ttf" \
     "NotoSans/googlefonts/ttf"
 
 echo ""

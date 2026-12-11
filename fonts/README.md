@@ -14,13 +14,17 @@ commit) into a temporary directory, verifies each one against `SHA256SUMS`,
 and installs only if every checksum matches. If one check fails, nothing is
 installed.
 
+After upgrading from an older bundle, delete any `.ttf` here that
+`SHA256SUMS` no longer lists: the web app offers every `*.ttf` in this
+directory as a custom font. The script never deletes files.
+
 ## Print Styles
 
 Every face is OFL licensed, covers Latin and Cyrillic, and is static
 TrueType. The body faces use tabular digits by default, so day numbers line
 up down the grid.
 
-| Style | Regular / Bold / Italic | Title |
+| Style | Regular / Bold | Title |
 |---|---|---|
 | `clear` (default) | PT Sans | PT Sans Bold |
 | `compact` | IBM Plex Sans Condensed | Oswald Bold |
@@ -32,14 +36,14 @@ up down the grid.
 
 | Files | Source (pinned) |
 |---|---|
-| `PT_Sans-Web-{Regular,Bold,Italic}.ttf` | google/fonts at commit `d09e8d5`, `ofl/ptsans` |
-| `IBMPlexSansCondensed-{Regular,Bold,Italic}.ttf` | IBM/plex release `@ibm/plex-sans-condensed@2.3.1` (the google/fonts copy lacks Cyrillic) |
+| `PT_Sans-Web-{Regular,Bold}.ttf` | google/fonts at commit `d09e8d5`, `ofl/ptsans` |
+| `IBMPlexSansCondensed-{Regular,Bold}.ttf` | IBM/plex release `@ibm/plex-sans-condensed@2.3.1` (the google/fonts copy lacks Cyrillic) |
 | `Oswald-Bold.ttf` | googlefonts/OswaldFont at commit `8979526` |
-| `SourceSerif4-{Regular,Bold,It}.ttf` | adobe-fonts/source-serif release `4.005R` |
+| `SourceSerif4-{Regular,Bold}.ttf` | adobe-fonts/source-serif release `4.005R` |
 | `Prata-Regular.ttf` | google/fonts at commit `d09e8d5`, `ofl/prata` |
-| `IBMPlexSans-{Regular,Bold,Italic}.ttf` | IBM/plex release `@ibm/plex-sans@1.3.6` |
+| `IBMPlexSans-{Regular,Bold}.ttf` | IBM/plex release `@ibm/plex-sans@1.3.6` |
 | `Unbounded-Black.ttf` | googlefonts/unbounded at commit `f3ec432` |
-| `NotoSans-{Regular,Bold,Italic}.ttf` | notofonts/latin-greek-cyrillic release `NotoSans-v2.013` |
+| `NotoSans-{Regular,Bold}.ttf` | notofonts/latin-greek-cyrillic release `NotoSans-v2.013` |
 
 To change a font, update its URL in `download_fonts.sh` and its line in
 `SHA256SUMS` together, with the hash computed from the file you downloaded.

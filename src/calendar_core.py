@@ -144,11 +144,10 @@ class FontSet:
 
     regular: str
     bold: str
-    italic: str
     title: str
 
 
-DEFAULT_FONTS = FontSet("Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-Bold")
+DEFAULT_FONTS = FontSet("Helvetica", "Helvetica-Bold", "Helvetica-Bold")
 
 
 NOTES_MODES = ("lines", "dots", "none")
@@ -232,6 +231,7 @@ MARKER_FILL = 0.7  # month name length as a share of the cell height
 # Event text
 MAX_EVENT_LENGTH = 200  # characters kept per event at parse time
 ELLIPSIS = "…"
+HYPHEN = "-"  # ends the first part of a word broken across lines
 
 # Month marker names. One table, so other languages can be added later.
 MONTH_ABBR = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -391,6 +391,7 @@ def fit_text(text: str, font: str, size: float, max_width: float) -> str:
     it would fit by width (zero-width glyphs measure 0), so the result has at
     most MAX_EVENT_LENGTH + 1 characters and the cost is
     O(MAX_EVENT_LENGTH * log MAX_EVENT_LENGTH) whatever len(text) is.
+    Trailing spaces of the prefix are dropped, so "…" never follows a space.
     Returns "" if not even the ellipsis fits.
     """
 
@@ -411,7 +412,7 @@ def fit_text(text: str, font: str, size: float, max_width: float) -> str:
             lo = mid
         else:
             hi = mid - 1
-    return capped[:lo] + ELLIPSIS
+    return capped[:lo].rstrip() + ELLIPSIS
 
 
 def wrap_event(
@@ -422,7 +423,8 @@ def wrap_event(
     Only the first MAX_EVENT_LENGTH characters are considered. If text does
     not fit (or was cut by that cap), the last line ends with an ellipsis via
     fit_text. Each word is measured once and line widths are summed, and a
-    word wider than a line is split by binary search, so the cost is
+    word wider than a line is split by binary search, the broken part ending
+    in a hyphen ("Международ-" / "ный"), so the cost is
     O(MAX_EVENT_LENGTH * log MAX_EVENT_LENGTH) whatever len(text) is.
     """
 
@@ -434,14 +436,16 @@ def wrap_event(
     space = width(" ")
     lines: list[str] = []
     line, line_width = "", 0.0
+    hyphenated = False  # the last line ends in a word broken by a hyphen
     i = 0
     while i < len(words) and len(lines) < max_lines:
         word = words[i]
         word_width = width(word)
         if not line and word_width > max_width:  # split an over-long word
             head = _longest_fitting_prefix(word, width, max_width)
-            lines.append(head)
+            lines.append(head + HYPHEN)
             words[i] = word[len(head):]
+            hyphenated = True
         elif not line:
             line, line_width = word, word_width
             i += 1
@@ -450,13 +454,18 @@ def wrap_event(
             i += 1
         else:
             lines.append(line)
-            line = ""
+            line, hyphenated = "", False
     if line:  # words ran out with lines to spare
         lines.append(line)
+        hyphenated = False
 
     rest = " ".join(words[i:])
     if lines and rest:  # the next word does not fit, so fit_text truncates
-        lines[-1] = fit_text(f"{lines[-1]} {rest}", font, size, max_width)
+        if hyphenated:  # continue the broken word, without hyphen or space
+            joined = lines[-1].removesuffix(HYPHEN) + rest
+        else:
+            joined = f"{lines[-1]} {rest}"
+        lines[-1] = fit_text(joined, font, size, max_width)
     elif lines and len(capped) < len(text):  # cut by the cap: force an ellipsis
         last = lines[-1] + ELLIPSIS
         if width(last) > max_width:
@@ -466,11 +475,11 @@ def wrap_event(
 
 
 def _longest_fitting_prefix(word: str, width, max_width: float) -> str:
-    """Longest prefix of word (at least one character) whose width fits."""
+    """Longest prefix of word (at least one character) that fits with a hyphen."""
     lo, hi = 1, len(word)
     while lo < hi:
         mid = (lo + hi + 1) // 2
-        if width(word[:mid]) <= max_width:
+        if width(word[:mid] + HYPHEN) <= max_width:
             lo = mid
         else:
             hi = mid - 1
@@ -494,11 +503,13 @@ def month_marker_size(font: str) -> float:
 
 
 def title_size(title: str, font: str) -> float:
-    """Title size giving a TITLE_CAP_HEIGHT cap height, shrunk to fit the grid."""
+    """Title size giving a TITLE_CAP_HEIGHT cap height, shrunk to fit between
+    the grid's outer lines (the title starts at the left one)."""
     size = TITLE_CAP_HEIGHT / cap_height(font)
+    inside = COLS * CELL_WIDTH
     text_width = pdfmetrics.stringWidth(title, font, size)
-    if text_width > GRID_WIDTH:
-        size *= GRID_WIDTH / text_width
+    if text_width > inside:
+        size *= inside / text_width
     return size
 
 
@@ -530,13 +541,8 @@ def _cell_origin(index: int) -> tuple[float, float]:
 
 
 def month_rule_cells(cells: list[Any]) -> list[tuple[int, int]]:
-    """(row, col) of each month marker and the next-year cell, except in col 0
-    where the outer frame already marks the edge."""
-    return [
-        divmod(i, COLS)
-        for i, cell in enumerate(cells)
-        if cell[0] in ("month", "year") and i % COLS
-    ]
+    """(row, col) of each month marker and of the next-year cell."""
+    return [divmod(i, COLS) for i, cell in enumerate(cells) if cell[0] in ("month", "year")]
 
 
 def month_rule_segments(cells: list[Any]) -> list[tuple[float, float, float, float]]:
@@ -549,7 +555,8 @@ def month_rule_segments(cells: list[Any]) -> list[tuple[float, float, float, flo
 
 
 def draw_grid(c: canvas.Canvas, cells: list[Any]) -> None:
-    """Draw every cell border once: hairlines, then month rules, then the frame."""
+    """Draw every cell border once: hairlines, the frame, then the month rules,
+    which cover the frame where a month starts in column 0."""
     left = GRID_X + BORDER
     right = left + COLS * CELL_WIDTH
     top = GRID_Y + GRID_HEIGHT - BORDER
@@ -564,11 +571,11 @@ def draw_grid(c: canvas.Canvas, cells: list[Any]) -> None:
     c.setLineWidth(HAIRLINE)
     c.lines(interior)
     c.setStrokeColor(black)
-    c.setLineWidth(MONTH_RULE)
-    c.lines(month_rule_segments(cells))
     c.setLineWidth(FRAME)
     c.setLineJoin(0)
     c.rect(left, bottom, right - left, top - bottom)
+    c.setLineWidth(MONTH_RULE)
+    c.lines(month_rule_segments(cells))
     c.restoreState()
 
 
@@ -600,8 +607,8 @@ def _draw_year(c, x, y, value, fonts: FontSet) -> None:
     c.drawCentredString(x + CELL_WIDTH / 2, bottom_y, bottom_text)
 
 
-def _draw_day(c, x, y, value, date_obj, is_gray, event, fonts: FontSet,
-              options: RenderOptions) -> None:
+def _draw_day(c, x, y, value, date_obj, is_gray, event, options: RenderOptions) -> None:
+    fonts = options.fonts
     weekend = is_weekend(date_obj)
     if weekend:
         number_color = DIMMED_RED if is_gray else WEEKEND_RED
@@ -662,17 +669,15 @@ def draw_cell(
     date_obj: date,
     is_gray: bool,
     event: str | None,
-    fonts: FontSet = DEFAULT_FONTS,
-    options: RenderOptions | None = None,
+    options: RenderOptions = RenderOptions(),
 ):
     """Draw a single cell's contents (borders come from draw_grid)."""
     if cell_type == "month":
-        _draw_month(c, x, y, value, is_gray, fonts)
+        _draw_month(c, x, y, value, is_gray, options.fonts)
     elif cell_type == "year":
-        _draw_year(c, x, y, value, fonts)
+        _draw_year(c, x, y, value, options.fonts)
     elif cell_type == "day":
-        _draw_day(c, x, y, value, date_obj, is_gray, event, fonts,
-                  options or RenderOptions(fonts=fonts))
+        _draw_day(c, x, y, value, date_obj, is_gray, event, options)
     # "empty" (29 Feb in common years) has no content
 
 
@@ -681,8 +686,7 @@ def create_calendar_pdf(
     year: int,
     title: str,
     events: dict[tuple[int, int], str],
-    fonts: FontSet = DEFAULT_FONTS,
-    options: RenderOptions | None = None,
+    options: RenderOptions = RenderOptions(),
 ) -> None:
     """Create the calendar PDF.
 
@@ -691,11 +695,8 @@ def create_calendar_pdf(
         year: Year to generate calendar for
         title: Title text to display
         events: Dictionary of events by (month, day)
-        fonts: Registered fonts to render with (ignored when options is given)
-        options: Fonts, paper and layout options; defaults to RenderOptions(fonts)
+        options: Fonts, paper and layout options (default: Helvetica on A1)
     """
-    if options is None:
-        options = RenderOptions(fonts=fonts)
     fonts = options.fonts
     page_width, page_height = PAPER_SIZES[options.paper]
     c: canvas.Canvas = canvas.Canvas(output, pagesize=(page_width, page_height))
@@ -717,7 +718,7 @@ def create_calendar_pdf(
     for index, cell in enumerate(cells):
         cell_type, value, date_obj, is_gray, event = cell
         x, y = _cell_origin(index)
-        draw_cell(c, x, y, cell_type, value, date_obj, is_gray, event, fonts, options)
+        draw_cell(c, x, y, cell_type, value, date_obj, is_gray, event, options)
 
     draw_grid(c, cells)
 
@@ -742,7 +743,6 @@ def setup_style(key: str) -> FontSet:
     return FontSet(
         regular=register_font(style.regular, "Helvetica"),
         bold=register_font(style.bold, "Helvetica-Bold"),
-        italic=register_font(style.italic, "Helvetica-Oblique"),
         title=register_font(style.title, "Helvetica-Bold"),
     )
 
@@ -761,38 +761,3 @@ def with_font_overrides(
         title=register_font(title, fonts.title) if title else fonts.title,
     )
 
-
-def setup_fonts(
-    font: str = "Helvetica",
-    bold_font: str = "Helvetica-Bold",
-    title_font: str | None = None,
-) -> FontSet:
-    """Register fonts for calendar generation. Mutates no module state.
-
-    Args:
-        font: Regular font name or filename
-        bold_font: Bold font name or filename
-        title_font: Title font name or filename (defaults to bold_font)
-
-    Returns:
-        FontSet of registered ReportLab font names
-    """
-    regular = register_font(font, "Courier")
-    bold = register_font(bold_font, "Courier-Bold")
-
-    # Try to find italic variant
-    italic_font = font.replace("-Regular", "-Italic").replace("Regular", "Italic")
-    if italic_font == font:
-        if "Helvetica" in font:
-            italic_font = "Helvetica-Oblique"
-        elif "Courier" in font:
-            italic_font = "Courier-Oblique"
-        else:
-            italic_font = font
-    italic = register_font(italic_font, "Courier-Oblique")
-
-    # Use bold font for title if title-font not specified
-    title_font_file = title_font if title_font else bold_font
-    title = register_font(title_font_file, "Courier-Bold")
-
-    return FontSet(regular, bold, italic, title)
